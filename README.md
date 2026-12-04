@@ -629,7 +629,7 @@ For a bank SePay does not cover, or to drop the SePay fee altogether, your iPhon
 
 1. **Shortcuts → Automation → +**, pick the **Notification** trigger ("When I receive a notification from an app") and choose **your bank app only**. Leave the title/body filters empty: the server does the filtering. Set it to **run immediately**, not "ask before running".
 2. Add **Format Date**. Input: the notification's date. Format: **ISO 8601, with the time** (for example `2026-12-04T17:26:09+07:00`). Do not skip this: a notification with a missing or date-only `posted_at` cannot be recorded.
-3. Add a **Dictionary** with these text values:
+3. Add **Get Contents of URL**: URL `https://<your-domain>/webhook/notification`, method `POST`, header `Authorization` = `Bearer <NOTI_SECRET>`, request body **JSON**. Add these fields (all text) right inside the action, no separate Dictionary needed:
 
    | Key | Value |
    |---|---|
@@ -640,11 +640,12 @@ For a bank SePay does not cover, or to drop the SePay fee altogether, your iPhon
    | `body` | the notification's body |
    | `posted_at` | the result of **Format Date** |
    | `device_id` | any name, e.g. `iphone-1` |
-   | `client_version` | any text, e.g. `shortcut-1` |
+   | `client_version` | any text, e.g. `ios-shortcut-1` |
 
-4. Add **Get Contents of URL**: URL `https://<your-domain>/webhook/notification`, method `POST`, header `Authorization` = `Bearer <NOTI_SECRET>`, request body **JSON** built from the dictionary.
-5. Recommended: before that action, add an **If** that stops the Shortcut when the title or body contains `OTP`, `mã xác thực` or `mật khẩu`. The server drops OTP messages anyway, but this keeps them from leaving the phone at all.
-6. The first time it runs, iOS asks whether the Shortcut may connect to your domain. Choose **Always Allow**, or later runs silently fail to send.
+4. Recommended: before that action, add an **If** that stops the Shortcut when the title or body contains `OTP`, `mã xác thực` or `mật khẩu`. The server drops OTP messages anyway, but this keeps them from leaving the phone at all.
+5. The first time it runs, iOS asks whether the Shortcut may connect to your domain. Choose **Always Allow**, or later runs silently fail to send.
+
+**Option B (experimental): import a ready-made template.** Instead of building steps 2 to 5 by hand, the Shortcut can be shared as a template that asks you only for your server address and your secret when you import it. This is not published yet: how it is built and what still has to be tested on a real phone is in [`docs/noti/shortcut-template.md`](docs/noti/shortcut-template.md).
 
 **C. Test it.** Make a small transfer. A few seconds later a row appears in `Noti Inbox` with `platform = ios`; its `status` is `recorded` in `process` mode (`captured` in `capture` mode), and the bot pings you as usual. No row? Run the **Get Contents of URL** action by hand and read the reply: `401` wrong token, `503 noti_disabled` secret missing or too short, `422` a missing field (the Railway log names it). More in [`docs/noti/README.md`](docs/noti/README.md).
 

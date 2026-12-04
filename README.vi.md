@@ -623,7 +623,7 @@ Với ngân hàng SePay chưa hỗ trợ, hoặc để khỏi trả phí SePay, 
 
 1. **Phím tắt (Shortcuts) → Tự động hoá → +**, chọn trigger **Thông báo (Notification)** ("khi tôi nhận được thông báo từ một app") và chỉ chọn **app ngân hàng của bạn**. Để trống bộ lọc tiêu đề/nội dung: server đã lọc rồi. Chọn **chạy ngay**, không chọn "hỏi trước khi chạy".
 2. Thêm action **Định dạng ngày (Format Date)**. Đầu vào: ngày giờ của noti. Kiểu: **ISO 8601, có cả giờ** (ví dụ `2026-12-04T17:26:09+07:00`). Đừng bỏ bước này: noti thiếu `posted_at` hoặc chỉ có ngày thì không ghi được giao dịch.
-3. Thêm **Từ điển (Dictionary)** với các giá trị kiểu văn bản:
+3. Thêm **Lấy nội dung của URL (Get Contents of URL)**: URL `https://<domain-của-bạn>/webhook/notification`, phương thức `POST`, header `Authorization` = `Bearer <NOTI_SECRET>`, nội dung yêu cầu **JSON**. Thêm các trường sau (đều là văn bản) ngay trong action này, không cần Từ điển riêng:
 
    | Khoá | Giá trị |
    |---|---|
@@ -634,11 +634,12 @@ Với ngân hàng SePay chưa hỗ trợ, hoặc để khỏi trả phí SePay, 
    | `body` | nội dung của noti |
    | `posted_at` | kết quả của **Định dạng ngày** |
    | `device_id` | tên tuỳ ý, ví dụ `iphone-1` |
-   | `client_version` | văn bản tuỳ ý, ví dụ `shortcut-1` |
+   | `client_version` | văn bản tuỳ ý, ví dụ `ios-shortcut-1` |
 
-4. Thêm **Lấy nội dung của URL (Get Contents of URL)**: URL `https://<domain-của-bạn>/webhook/notification`, phương thức `POST`, header `Authorization` = `Bearer <NOTI_SECRET>`, nội dung yêu cầu là **JSON** lấy từ từ điển.
-5. Nên làm: trước action đó, thêm một **Nếu (If)** để dừng Shortcut khi tiêu đề hoặc nội dung chứa `OTP`, `mã xác thực` hoặc `mật khẩu`. Server vẫn bỏ noti OTP, nhưng cách này giữ chúng không rời khỏi điện thoại.
-6. Lần chạy đầu iOS sẽ hỏi Shortcut có được kết nối tới domain của bạn không. Chọn **Luôn cho phép**, nếu không các lần sau sẽ chạy mà không gửi được.
+4. Nên làm: trước action đó, thêm một **Nếu (If)** để dừng Shortcut khi tiêu đề hoặc nội dung chứa `OTP`, `mã xác thực` hoặc `mật khẩu`. Server vẫn bỏ noti OTP, nhưng cách này giữ chúng không rời khỏi điện thoại.
+5. Lần chạy đầu iOS sẽ hỏi Shortcut có được kết nối tới domain của bạn không. Chọn **Luôn cho phép**, nếu không các lần sau sẽ chạy mà không gửi được.
+
+**Cách B (thử nghiệm): nhập Shortcut mẫu có sẵn.** Thay vì tự dựng các bước 2 đến 5, Shortcut có thể được chia sẻ dạng mẫu, lúc nhập chỉ hỏi địa chỉ server và secret của bạn. Mẫu này chưa được công bố: cách dựng và những gì còn phải test trên điện thoại thật nằm trong [`docs/noti/shortcut-template.md`](docs/noti/shortcut-template.md).
 
 **C. Chạy thử.** Chuyển thử một khoản nhỏ. Vài giây sau tab `Noti Inbox` có dòng mới với `platform = ios`; cột `status` là `recorded` ở chế độ `process` (`captured` ở chế độ `capture`), và bot nhắn bạn như bình thường. Không thấy dòng? Chạy tay action **Lấy nội dung của URL** và đọc phản hồi: `401` là sai token, `503 noti_disabled` là chưa đặt secret hoặc secret quá ngắn, `422` là thiếu một trường (log Railway ghi tên trường). Chi tiết hơn ở [`docs/noti/README.md`](docs/noti/README.md).
 
