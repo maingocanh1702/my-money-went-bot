@@ -604,14 +604,53 @@ Full details, including troubleshooting: [Zalo setup](docs/ZALO_BOT_SETUP.md) ·
 
 ---
 
-### Step 8 — Read bank-app notifications from your phone (optional)
+### Step 8 — Read bank-app notifications from your phone (optional, free)
 
-For a bank SePay does not cover, or to record faster, the phone can forward the bank app's push notifications.
+For a bank SePay does not cover, or to drop the SePay fee altogether, your iPhone can forward the bank app's own push notifications to the bot. You build the Shortcut yourself on your phone. There is no link to import, because a shared Shortcut would carry your secret (see the warning below).
 
-1. Generate `NOTI_SECRET` (`openssl rand -hex 32`, at least 32 characters) and set it on Railway. Set `NOTI_MODE=capture` for the first days if you only want to watch what arrives.
-2. On iPhone (iOS 27): build the Shortcut in [`docs/noti/capture-ios27-shortcut.md`](docs/noti/capture-ios27-shortcut.md) — a "When I receive a notification from <bank app>" automation that POSTs the notification to `https://<your-domain>/webhook/notification` with `Authorization: Bearer <NOTI_SECRET>`. On Android: [`docs/noti/capture-android-macrodroid.md`](docs/noti/capture-android-macrodroid.md).
-3. Make a small transfer. A row appears in the `Noti Inbox` tab; in `process` mode the transaction is recorded and the bot pings you as usual.
-4. Run `scripts/noti_reconcile.py --bank <bank>` for a few days to check nothing is missed or doubled.
+**You need:** the bot already deployed, an iPhone on iOS 27 or later, notifications switched on for your bank app, and a phone that is on and online. Android: [`docs/noti/capture-android-macrodroid.md`](docs/noti/capture-android-macrodroid.md).
+
+**A. On the server**
+
+1. Generate a secret: `openssl rand -hex 32`. It must be at least 32 characters, or the endpoint answers `503 noti_disabled`.
+2. Set it on Railway as `NOTI_SECRET`. For the first days also set `NOTI_MODE=capture`: notifications are stored in a `Noti Inbox` tab and nothing is recorded. Remove it (or set `NOTI_MODE=process`) when you are happy with what arrives.
+3. Check the endpoint with a notification that has no amount. Expect `200`:
+
+   ```bash
+   curl -i -X POST "https://<your-domain>/webhook/notification" \
+     -H "Authorization: Bearer $NOTI_SECRET" \
+     -H "Content-Type: application/json" \
+     -d '{"platform":"ios","bank_hint":"tcb","title":"Test","body":"Connection test","device_id":"curl-test"}'
+   ```
+
+   Do not test with a made-up amount: in `process` mode a Techcombank-shaped notification becomes a real transaction.
+
+**B. On the iPhone** (menu names can differ slightly between iOS 27 builds)
+
+1. **Shortcuts → Automation → +**, pick the **Notification** trigger ("When I receive a notification from an app") and choose **your bank app only**. Leave the title/body filters empty: the server does the filtering. Set it to **run immediately**, not "ask before running".
+2. Add **Format Date**. Input: the notification's date. Format: **ISO 8601, with the time** (for example `2026-12-04T17:26:09+07:00`). Do not skip this: a notification with a missing or date-only `posted_at` cannot be recorded.
+3. Add a **Dictionary** with these text values:
+
+   | Key | Value |
+   |---|---|
+   | `platform` | `ios` |
+   | `bank_hint` | `tcb` for Techcombank (typed in) |
+   | `title` | the notification's title |
+   | `subtitle` | the notification's subtitle (skip if there is none) |
+   | `body` | the notification's body |
+   | `posted_at` | the result of **Format Date** |
+   | `device_id` | any name, e.g. `iphone-1` |
+   | `client_version` | any text, e.g. `shortcut-1` |
+
+4. Add **Get Contents of URL**: URL `https://<your-domain>/webhook/notification`, method `POST`, header `Authorization` = `Bearer <NOTI_SECRET>`, request body **JSON** built from the dictionary.
+5. Recommended: before that action, add an **If** that stops the Shortcut when the title or body contains `OTP`, `mã xác thực` or `mật khẩu`. The server drops OTP messages anyway, but this keeps them from leaving the phone at all.
+6. The first time it runs, iOS asks whether the Shortcut may connect to your domain. Choose **Always Allow**, or later runs silently fail to send.
+
+**C. Test it.** Make a small transfer. A few seconds later a row appears in `Noti Inbox` with `platform = ios`; its `status` is `recorded` in `process` mode (`captured` in `capture` mode), and the bot pings you as usual. No row? Run the **Get Contents of URL** action by hand and read the reply: `401` wrong token, `503 noti_disabled` secret missing or too short, `422` a missing field (the Railway log names it). More in [`docs/noti/README.md`](docs/noti/README.md).
+
+> ⚠️ **Do not share your Shortcut, and never post a screenshot of it.** The server URL and `NOTI_SECRET` live inside it. Anyone holding the secret can post fake transactions into your Sheet. If you want to show someone how, share these steps, or a copy with `YOUR_SECRET` as a placeholder. If a Shortcut with your real secret was ever shared, change `NOTI_SECRET` on Railway and update your phone.
+
+**Limits worth knowing:** the phone must be on and online; a notification you swipe away before the Shortcut runs is never seen; a Shortcut has no retry queue; and one bank account should be forwarded from **one** device only, or a transfer can be recorded twice. After a few days, run `scripts/noti_reconcile.py --bank <bank>` to check nothing is missed or doubled.
 
 ## Bot commands
 
