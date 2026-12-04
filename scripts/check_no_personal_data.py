@@ -89,6 +89,10 @@ ALLOWED_MEDIA = {
     "docs/media/my-money-went-bot-demo-preview.gif",
     "docs/media/my-money-went-bot-demo.mp4",
     "docs/media/my-money-went-bot-demo-thumbnail.jpg",
+    # Real captures, cropped; name, account digits, balances, host and device id painted over by hand.
+    "docs/screenshots/noti-iphone-push.png",
+    "docs/screenshots/noti-telegram.png",
+    "docs/screenshots/noti-ios-shortcut.png",
 }
 APPS_SCRIPT_PLACEHOLDERS = ("SET_YOUR_RAILWAY_WEBHOOK_EMAIL_URL", "SET_EMAIL_SECRET_IN_APPS_SCRIPT")
 
