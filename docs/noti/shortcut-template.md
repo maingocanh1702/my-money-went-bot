@@ -27,7 +27,7 @@ Chỉ **hai giá trị** do người nhập tự điền: URL và giá trị hea
    - ô giá trị của header `Authorization`.
 
    Câu hỏi nên ghi ví dụ định dạng, vì **Import Question thay cả ô**, không thay một đoạn trong ô. Ví dụ:
-   "Địa chỉ webhook của bot, dạng `https://ten-cua-ban.up.railway.app/webhook/notification`" và "Gõ `Bearer ` rồi
+   "Địa chỉ webhook của bot, dạng `https://your-app.up.railway.app/webhook/notification`" và "Gõ `Bearer ` rồi
    tới `NOTI_SECRET` của bạn". (Việc nó thay cả ô hay chỉ một phần: **cần kiểm tra trên máy**.)
 4. Chia sẻ bằng link iCloud, rồi chạy bảng kiểm tra bên dưới. **Xoá link chia sẻ** sau khi thử xong.
 5. Chỉ khi bảng kiểm tra đạt mới đưa link mẫu cuối cùng vào README.
