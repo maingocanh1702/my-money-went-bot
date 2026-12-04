@@ -160,7 +160,9 @@ Chi tiết từng tính năng.
 
 📧 **Thẻ tín dụng và ngân hàng khác, qua email thông báo** — `google_apps_script.js` quét Gmail mỗi phút, chuyển mỗi email đúng một lần (dedup theo message id, không theo thread) tới `/webhook/email`, và `handlers/email_parser.py` biến nó thành đúng payload mà SePay lẽ ra đã gửi. Mọi thứ phía sau — tài khoản, danh mục, báo cáo, cashback — giống hệt nhau dù giao dịch đến bằng đường nào.
 
-🔍 **Không trùng, không sót** — giao dịch đến hai lần (một từ SePay, một từ email) bị loại bởi bước dedup mờ giữa các nguồn; còn webhook mà SePay gửi lại thì bị chặn bởi sổ tham chiếu bền.
+📱 **App ngân hàng bất kỳ, qua noti đẩy** — Shortcut trên iPhone iOS 27 (hoặc app nghe noti trên Android) chuyển noti của app ngân hàng tới `/webhook/notification`. Bot lưu vào tab `Noti Inbox`, che số tài khoản dài, bỏ noti OTP, rồi ghi giao dịch theo cùng đường với SePay và email. Miễn phí và dùng được cho ngân hàng SePay chưa hỗ trợ, nhưng phụ thuộc vào điện thoại đang bật và có mạng. Hướng dẫn: [`docs/noti/`](docs/noti/README.md).
+
+🔍 **Không trùng, không sót** — giao dịch đến nhiều lần (từ SePay, email hoặc noti đẩy) bị loại bởi bước dedup mờ giữa các nguồn; còn webhook mà SePay gửi lại thì bị chặn bởi sổ tham chiếu bền.
 
 🤖 **Onboarding tài khoản thông minh** — lần đầu có giao dịch từ nguồn chưa map, bot hỏi. Wizard 3 bước: tên → loại (bank / debit / credit / cash) → xong (thẻ tín dụng hỏi thêm hạn mức, ngày sao kê, ngày đến hạn; thẻ debit không cần). Giao dịch sau tự route.
 
@@ -234,6 +236,18 @@ Cùng các flow đó trên Zalo — keyword rule và một giao dịch được 
 
 <img src="docs/screenshots/zalo-bot.PNG" width="48%" alt="Keyword rules and an auto-categorized transaction on Zalo" />
 
+**Noti đẩy của app ngân hàng.** Noti Techcombank được Shortcut iOS 27 chuyển lên bot, giao dịch tương ứng trên Telegram (tự cài tài khoản mới từ noti, rồi một khoản tiền ra hỏi danh mục), và cảnh báo cùng giao dịch đó trên Zalo. Tên, số tài khoản và số dư đã được che:
+
+<table>
+  <tr>
+    <td><img src="docs/screenshots/noti-ios-shortcut.png" alt="Automation Shortcut iOS 27: khi có noti Techcombank thì POST JSON tới /webhook/notification" /></td>
+    <td><img src="docs/screenshots/noti-telegram.png" alt="Telegram: tiền vào ghi từ noti, cài tài khoản mới với source noti_tcb, tiền ra hỏi danh mục" /></td>
+  </tr>
+  <tr>
+    <td colspan="2"><img src="docs/screenshots/noti-iphone-push.png" width="60%" alt="Noti Techcombank trên màn hình khoá và tin nhắn Zalo của bot cho cùng giao dịch" /></td>
+  </tr>
+</table>
+
 ![Demo preview](docs/media/my-money-went-bot-demo-preview.gif)
 
 [Xem demo 54 giây có tiếng](https://raw.githubusercontent.com/maingocanh1702/my-money-went-bot/main/docs/media/my-money-went-bot-demo.mp4) — một giao dịch đi qua Telegram, phân loại và báo cáo.
@@ -273,6 +287,15 @@ Gói **Free** của SePay là 0đ/tháng, gồm **50 giao dịch/tháng**. Vư�
 | Thẻ debit bất kỳ có email báo từng giao dịch | email thông báo | — (debit chỉ track, không tính cashback) |
 
 Cake là ví dụ có sẵn. **Thẻ nào — tín dụng hay debit — và ngân hàng nào gửi email cho từng giao dịch đều thêm được**, và cố tình giữ nhỏ: một dòng sender trong `google_apps_script.js`, một hàm `_parse_<bank>` trong `handlers/email_parser.py` trả về đúng dict mà `_parse_cake` trả về, và — với thẻ tín dụng muốn tính cashback — một template YAML ([`example_visa.yaml`](card_templates/example_visa.yaml) minh họa các field template Cake không dùng). Thẻ debit dừng sớm hơn một bước: onboard với loại `debit` là track được luôn, không cần template. Không phải sửa gì thêm: tìm tài khoản, dedup, phân loại, báo cáo và cashback engine đều dùng chung. Đường email cũng không tốn phí — Gmail và Google Apps Script đều miễn phí — nên đây là cách rẻ nhất để phủ ngân hàng SePay chưa ký.
+
+### App ngân hàng bất kỳ — qua noti đẩy
+
+| Ngân hàng | Đến bằng | Trạng thái |
+|---|---|---|
+| Techcombank | noti đẩy (Shortcut iOS 27) | đọc và ghi giao dịch |
+| Cake by VPBank | noti đẩy | chỉ lưu; Cake vẫn đi qua email cho tới khi có mẫu |
+
+Điện thoại chuyển mỗi noti của app ngân hàng bạn chọn; bot đọc thành cùng payload với SePay và email, nên tài khoản, danh mục, báo cáo và chống trùng dùng chung. `NOTI_MODE=capture` chỉ lưu noti, không ghi giao dịch: nên bật chế độ này mấy ngày đầu. Giới hạn cần biết: điện thoại phải bật và có mạng, và noti bị vuốt đi trước khi Shortcut chạy thì bot không thấy. Thêm ngân hàng mới cần vài mẫu noti thật (xuất và ẩn danh bằng `scripts/export_noti_fixtures.py`) và một module parser như `handlers/noti_parser_tcb.py`, đăng ký trong `handlers/noti_parser.py`. Hướng dẫn đầy đủ: [`docs/noti/README.md`](docs/noti/README.md).
 
 ---
 
@@ -560,6 +583,15 @@ Tắt đi cũng chỉ một biến: `ZALO_ENABLED=false` rồi redeploy. Nếu A
 Chi tiết đầy đủ kèm troubleshooting: [Zalo setup](docs/ZALO_BOT_SETUP.md) · [trang wiki](https://github.com/maingocanh1702/my-money-went-bot/wiki/Zalo-Setup).
 
 ---
+
+### Bước 8 — Đọc noti app ngân hàng trên điện thoại (tùy chọn)
+
+Với ngân hàng SePay chưa hỗ trợ, hoặc muốn ghi nhanh hơn, điện thoại có thể chuyển noti của app ngân hàng lên bot.
+
+1. Tạo `NOTI_SECRET` (`openssl rand -hex 32`, tối thiểu 32 ký tự) và đặt trên Railway. Mấy ngày đầu đặt `NOTI_MODE=capture` nếu chỉ muốn xem noti đến thế nào.
+2. iPhone (iOS 27): làm Shortcut theo [`docs/noti/capture-ios27-shortcut.md`](docs/noti/capture-ios27-shortcut.md) — automation "When I receive a notification from <app ngân hàng>" gửi POST noti tới `https://<domain-của-bạn>/webhook/notification` với header `Authorization: Bearer <NOTI_SECRET>`. Android: [`docs/noti/capture-android-macrodroid.md`](docs/noti/capture-android-macrodroid.md).
+3. Chuyển thử một khoản nhỏ. Tab `Noti Inbox` có dòng mới; ở chế độ `process` giao dịch được ghi và bot báo bạn như bình thường.
+4. Chạy `scripts/noti_reconcile.py --bank <bank>` vài ngày để chắc không sót, không trùng.
 
 ## Commands
 

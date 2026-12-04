@@ -160,7 +160,9 @@ The full feature breakdown.
 
 📧 **Cards and other banks, via notification email** — `google_apps_script.js` polls Gmail every minute, forwards each notification email exactly once (deduplicated by message id, not by thread) to `/webhook/email`, and `handlers/email_parser.py` turns it into the same transaction payload SePay would have sent. Everything downstream — accounts, categories, reports, cashback — is identical whichever way a transaction arrived. A credit card and a debit card are the same path with a different account type; nothing in the parser or the pipeline distinguishes them.
 
-🔍 **No duplicates, no gaps** — a transaction that arrives twice (once from SePay, once by email) is dropped by a fuzzy cross-source check, and a webhook retried by SePay is caught by a durable reference ledger.
+📱 **Any bank app, via its push notifications** — an iOS 27 Shortcut (or an Android notification listener) forwards the bank app's push notification to `/webhook/notification`. The bot stores it in a `Noti Inbox` tab, masks long account numbers, drops OTP messages, and records the transaction through the same pipeline as SePay and email. It is free and works for banks SePay has not signed, but it depends on your phone being on and online. Setup: [`docs/noti/`](docs/noti/README.md).
+
+🔍 **No duplicates, no gaps** — a transaction that arrives more than once (from SePay, by email, or as a push notification) is dropped by a fuzzy cross-source check, and a webhook retried by SePay is caught by a durable reference ledger.
 
 🤖 **Smart account onboarding** — the first time a transaction arrives from an unmapped source, the bot asks. Three-step wizard: name → type (bank / debit / credit / cash) → done (a credit card also asks for limit, statement day and due day; a debit card doesn't need any of them). Later transactions from that source route themselves.
 
@@ -234,6 +236,18 @@ The same flows on Zalo — keyword rules and an auto-categorized transaction:
 
 <img src="docs/screenshots/zalo-bot.PNG" width="48%" alt="Keyword rules and an auto-categorized transaction on Zalo" />
 
+**Bank-app push notifications.** A Techcombank push forwarded by the iOS 27 Shortcut, the transaction it became on Telegram (a new account onboarded from the notification, then an outgoing transfer asking for its category), and the same alert on Zalo. Names, account numbers and balances are blacked out:
+
+<table>
+  <tr>
+    <td><img src="docs/screenshots/noti-ios-shortcut.png" alt="iOS 27 Shortcut automation: when a Techcombank notification arrives, POST it as JSON to /webhook/notification" /></td>
+    <td><img src="docs/screenshots/noti-telegram.png" alt="Telegram: incoming transfer recorded from a push notification, new account set up from source noti_tcb, outgoing transfer asking for a category" /></td>
+  </tr>
+  <tr>
+    <td colspan="2"><img src="docs/screenshots/noti-iphone-push.png" width="60%" alt="The Techcombank push notification on the lock screen and the bot's Zalo alert for the same transaction" /></td>
+  </tr>
+</table>
+
 ![Demo preview](docs/media/my-money-went-bot-demo-preview.gif)
 
 [Watch the 54-second demo with audio](https://raw.githubusercontent.com/maingocanh1702/my-money-went-bot/main/docs/media/my-money-went-bot-demo.mp4) — one transaction flowing through Telegram, categorization and reporting.
@@ -273,6 +287,15 @@ SePay's **Free** plan is 0đ/month and includes **50 transactions/month**. Going
 | Any debit card that emails you per transaction | notification email | — (debit cards are tracked, not scored) |
 
 Cake ships as the worked example. **Any card — credit or debit — and any bank that emails you a per-transaction notification can be added**, and it is deliberately small: one sender in `google_apps_script.js`, one `_parse_<bank>` in `handlers/email_parser.py` returning the same dict `_parse_cake` does, and — for a credit card you also want cashback on — a YAML template ([`example_visa.yaml`](card_templates/example_visa.yaml) shows the fields Cake's template doesn't use). A debit card stops one step earlier: onboard it as type `debit` and it is tracked from then on, no template involved. Nothing else changes: account resolution, dedup, categories, reports and the cashback engine are shared. The email path also costs nothing — Gmail and Google Apps Script are free — so it is the cheapest way to cover a bank SePay has not signed.
+
+### Any bank app — via push notifications
+
+| Bank | Arrives as | Status |
+|---|---|---|
+| Techcombank | push notification (iOS 27 Shortcut) | parsed and recorded |
+| Cake by VPBank | push notification | stored only; Cake still uses email until there are samples |
+
+The phone forwards each notification from the bank app you pick; the bot parses it into the same payload as SePay and email, so accounts, categories, reports and dedup are shared. `NOTI_MODE=capture` stores notifications without recording anything, which is the safe way to try it first. Limits worth knowing: the phone must be on and online, and a notification you swipe away before the Shortcut runs is never seen. Adding a bank means a few real notification samples (export and anonymise them with `scripts/export_noti_fixtures.py`) and one parser module like `handlers/noti_parser_tcb.py`, registered in `handlers/noti_parser.py`. Full guide: [`docs/noti/README.md`](docs/noti/README.md).
 
 ---
 
@@ -375,6 +398,7 @@ They change — treat this as a starting estimate, not a quote.*
 ## Documentation
 
 - [Quick intro](docs/QUICK_INTRO.md) — what the bot is, in five minutes.
+- [Bank-app push notifications](docs/noti/README.md) — forward bank notifications from your phone (iOS 27 Shortcut or Android).
 - [AI assistant setup guide](docs/AI_SETUP.md) — paste one prompt into Claude, ChatGPT or Cursor and be walked through the whole setup.
 - Not technical? Start with [Setup for non-technical users](https://github.com/maingocanh1702/my-money-went-bot/wiki/Setup-for-Non-Technical-Users).
 - Full [wiki](https://github.com/maingocanh1702/my-money-went-bot/wiki): [Google Sheets](https://github.com/maingocanh1702/my-money-went-bot/wiki/Google-Sheets-Setup) · [SePay](https://github.com/maingocanh1702/my-money-went-bot/wiki/SePay-Setup) · [Railway deployment](https://github.com/maingocanh1702/my-money-went-bot/wiki/Railway-Deployment) · [Zalo](https://github.com/maingocanh1702/my-money-went-bot/wiki/Zalo-Setup) · [First transaction test](https://github.com/maingocanh1702/my-money-went-bot/wiki/First-Transaction-Test) · [Command reference](https://github.com/maingocanh1702/my-money-went-bot/wiki/Command-Reference) · [Troubleshooting](https://github.com/maingocanh1702/my-money-went-bot/wiki/Troubleshooting) · [Security and privacy](https://github.com/maingocanh1702/my-money-went-bot/wiki/Security-and-Privacy) · [Developer guide](https://github.com/maingocanh1702/my-money-went-bot/wiki/Developer-Guide)
@@ -565,6 +589,15 @@ Turning it off is one variable: `ZALO_ENABLED=false` and redeploy. If the Zalo A
 Full details, including troubleshooting: [Zalo setup](docs/ZALO_BOT_SETUP.md) · [wiki page](https://github.com/maingocanh1702/my-money-went-bot/wiki/Zalo-Setup).
 
 ---
+
+### Step 8 — Read bank-app notifications from your phone (optional)
+
+For a bank SePay does not cover, or to record faster, the phone can forward the bank app's push notifications.
+
+1. Generate `NOTI_SECRET` (`openssl rand -hex 32`, at least 32 characters) and set it on Railway. Set `NOTI_MODE=capture` for the first days if you only want to watch what arrives.
+2. On iPhone (iOS 27): build the Shortcut in [`docs/noti/capture-ios27-shortcut.md`](docs/noti/capture-ios27-shortcut.md) — a "When I receive a notification from <bank app>" automation that POSTs the notification to `https://<your-domain>/webhook/notification` with `Authorization: Bearer <NOTI_SECRET>`. On Android: [`docs/noti/capture-android-macrodroid.md`](docs/noti/capture-android-macrodroid.md).
+3. Make a small transfer. A row appears in the `Noti Inbox` tab; in `process` mode the transaction is recorded and the bot pings you as usual.
+4. Run `scripts/noti_reconcile.py --bank <bank>` for a few days to check nothing is missed or doubled.
 
 ## Bot commands
 
