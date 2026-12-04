@@ -97,7 +97,7 @@ assistant only ever needs to know *where* to click, not what your values are.
 
 ## What it does
 
-![How it works — a bank account transaction arrives by SePay webhook and a card swipe, credit or debit, arrives as a notification email via Gmail and Apps Script; the bot deduplicates, resolves the account and categorizes it; the row lands in your Google Sheet and comes back to you on Telegram or Zalo](docs/screenshots/how-it-works.png)
+![How it works — a bank account transaction arrives by SePay webhook and a card swipe, credit or debit, arrives as a notification email via Gmail and Apps Script, and a bank-app push notification arrives free from an iOS 27 Shortcut; the bot deduplicates, resolves the account and categorizes it; the row lands in your Google Sheet and comes back to you on Telegram or Zalo](docs/screenshots/how-it-works.png)
 
 **My Money Went Bot is a personal expense tracker that lives in your Telegram — or Zalo — chat.** It catches your transactions the moment they happen, from three sources at once — use any one of them, or all:
 
@@ -162,7 +162,7 @@ Most personal finance apps (Money Lover, Misa, MoneyKeeper, ...) want your bank 
 
 ## Features
 
-![Feature overview — how transactions are caught from both sources, categorizing and reporting, cashback tracking, the system architecture, supported banks, and the command list](docs/screenshots/features-architecture.png)
+![Feature overview — how transactions are caught from three sources (SePay, notification email, and the free bank-app push path), categorizing and reporting, cashback tracking, the system architecture, supported banks, and the command list](docs/screenshots/features-architecture.png)
 
 The full feature breakdown.
 
