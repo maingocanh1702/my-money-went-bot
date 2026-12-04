@@ -18,7 +18,8 @@ import re
 import hashlib
 from datetime import datetime
 
-from utils import resolve_separators
+# Moved to parse_utils (the notification parser needs them too); the old private names stay importable here.
+from handlers.parse_utils import find_ref_code as _find_ref_code, parse_amount_str as _parse_amount_str
 
 
 # ─── Sender → parser mapping ──────────────────────────────────────────────────
@@ -328,34 +329,3 @@ def _extract_email_addr(from_str: str) -> str:
     """'Bank Name <email@bank.com>' → 'email@bank.com'"""
     m = re.search(r'<([^>]+)>', from_str)
     return m.group(1) if m else from_str.strip()
-
-
-def _parse_amount_str(s: str) -> float:
-    """'500,000 VND' hoặc '-50.000đ' → float. 0.0 when unreadable.
-
-    Separator resolution is `utils.resolve_separators`, the same rules the
-    sheet reader and the typed-amount parser use. The hand-rolled version this
-    replaces stripped dots but never commas, so "1.234.567,89" raised inside
-    float() and returned 0.0 — and a 0đ transaction is written, skipped by the
-    ledger, skipped by every report, and never flagged to anyone.
-    """
-    cleaned = re.sub(r'[^\d,.]', '', s.strip())
-    resolved = resolve_separators(cleaned)
-    if resolved is None:
-        return 0.0
-    return abs(float(resolved))
-
-
-def _find_ref_code(body: str) -> str | None:
-    """Tìm mã tham chiếu / transaction ID trong body."""
-    patterns = [
-        r'Mã GD[:\s]+([A-Z0-9]{8,20})',
-        r'Reference[:\s]+([A-Z0-9]{8,20})',
-        r'Transaction ID[:\s]+([A-Z0-9]{8,20})',
-        r'Số tham chiếu[:\s]+([A-Z0-9]{8,20})',
-    ]
-    for pattern in patterns:
-        m = re.search(pattern, body, re.IGNORECASE)
-        if m:
-            return m.group(1).strip()
-    return None

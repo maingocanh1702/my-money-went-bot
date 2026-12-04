@@ -16,6 +16,7 @@ on:
     - cron: "0 3 1 * *"      # auto-alloc-fallback — 10:00 ICT ngày 1
     - cron: "0 13 * * 0"     # weekly              — 20:00 ICT Chủ nhật
     - cron: "0 14 28-31 * *" # monthly-report      — 21:00 ICT (handler tự check ngày cuối tháng)
+    - cron: "30 19 * * *"    # noti-inbox-maintenance — 02:30 ICT hằng ngày (xoá dòng Noti Inbox quá hạn)
   workflow_dispatch:
     inputs:
       endpoint:
@@ -29,6 +30,7 @@ on:
           - monthly-allocation
           - auto-alloc-fallback
           - daily-recap
+          - noti-inbox-maintenance
 
 env:
   # REPLACE THIS with your own deployment URL, and add a CRON_SECRET repository
@@ -68,6 +70,7 @@ jobs:
               "0 3 1 * *")      ep="auto-alloc-fallback" ;;
               "0 13 * * 0")     ep="weekly" ;;
               "0 14 28-31 * *") ep="monthly-report" ;;
+              "30 19 * * *")    ep="noti-inbox-maintenance" ;;
               *) echo "unknown schedule: ${{ github.event.schedule }}"; exit 1 ;;
             esac
           fi

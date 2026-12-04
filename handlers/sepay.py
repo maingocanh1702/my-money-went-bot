@@ -6,10 +6,11 @@ import hashlib
 import hmac
 import math
 from datetime import datetime
+from typing import NamedTuple
 import pytz
 
 from config import INGESTION_START_AT, SEPAY_LEGACY_REF_LOOKUP, CHAT_ID, TIMEZONE, SEPAY_SECRET
-from config import TX_MAX_AGE_MINUTES, EMAIL_TX_MAX_AGE_MINUTES
+from config import TX_MAX_AGE_MINUTES, EMAIL_TX_MAX_AGE_MINUTES, NOTI_TX_MAX_AGE_MINUTES
 from config import ZALO_ENABLED, ZALO_CHAT_ID
 from utils import md_safe
 import messenger
@@ -66,6 +67,20 @@ def _parse_ingestion_start(tz):
 
 class ExcludedEventNotRecorded(RuntimeError):
     """The ledger write for a declined event failed, so the event is unrecorded."""
+
+
+class TxOutcome(NamedTuple):
+    """What _handle_transaction did with one payload.
+
+    status: "recorded", "cancellation", "duplicate" (note "cross_source" for the
+    fuzzy pair with another family, "same_ref" when the reference was already
+    written), "excluded" (note = the reason written to Excluded Events) or
+    "skipped" (note = why the payload was not usable). A failure raises instead,
+    so the sender retries. Returned rather than read back from the sheets: that
+    would cost extra reads on the quota the money path shares, and race.
+    """
+    status: str
+    note: str = ""
 
 
 def _require_recorded(**fields) -> None:
@@ -237,6 +252,23 @@ async def handle_trusted_email_transaction(payload: dict):
     await _handle_transaction(payload, trusted_email=True)
 
 
+async def handle_trusted_noti_transaction(payload: dict, *, as_of: datetime | None = None) -> TxOutcome:
+    """Process a parsed phone notification; NOTI_SECRET was verified at the HTTP boundary.
+
+    Like email, the payload carries no SePay credential, so it must never reach
+    the SePay body-secret check: that would drop every notification as an
+    unauthenticated delivery. The flag is still called `trusted_email` because it
+    means "authenticated by a non-SePay secret upstream"; renaming it would
+    rewrite the email and SePay call sites, which this change leaves untouched.
+    Unlike the other entry points this returns the outcome, for the inbox status.
+
+    `as_of` is when the notification was received (its Noti Inbox received_at):
+    the age window is measured from it, so a reprocess days later judges the
+    notification as it arrived. None means now.
+    """
+    return await _handle_transaction(payload, trusted_email=True, as_of=as_of)
+
+
 async def handle_sepay_webhook(payload: dict, *, authenticated: bool = False):
     await _handle_transaction(payload, trusted_email=False, authenticated=authenticated)
 
@@ -285,13 +317,15 @@ def has_valid_sepay_secret(
     return hmac.compare_digest(str(incoming_secret or ""), SEPAY_SECRET)
 
 
-async def _handle_transaction(payload: dict, *, trusted_email: bool, authenticated: bool = False):
+async def _handle_transaction(payload: dict, *, trusted_email: bool,
+                              authenticated: bool = False,
+                              as_of: datetime | None = None) -> TxOutcome:
     # ``authenticated`` means the HTTP boundary already verified the SePay
     # credential (from the header). Re-checking the body here would reject
     # every header-authenticated delivery, since SePay puts nothing in the body.
     if not trusted_email and not authenticated and not has_valid_sepay_secret(payload):
         print("[sepay] rejected: invalid secret")
-        return
+        return TxOutcome("skipped", "invalid_secret")
 
     data = payload.get("data") if "data" in payload else payload
 
@@ -306,15 +340,15 @@ async def _handle_transaction(payload: dict, *, trusted_email: bool, authenticat
     )
     if raw_amount is None:
         print("[sepay] skipping: no amount field found")
-        return
+        return TxOutcome("skipped", "no_amount")
     try:
         raw_amount_number = float(raw_amount)
     except (TypeError, ValueError):
         print(f"[sepay] skipping invalid amount={raw_amount!r}")
-        return
+        return TxOutcome("skipped", "invalid_amount")
     if not math.isfinite(raw_amount_number):
         print(f"[sepay] skipping non-finite amount={raw_amount!r}")
-        return
+        return TxOutcome("skipped", "non_finite_amount")
     amount = abs(raw_amount_number)
 
     tx_type_raw = str(data.get("transferType") or data.get("transfer_type") or data.get("type") or "").lower()
@@ -325,7 +359,7 @@ async def _handle_transaction(payload: dict, *, trusted_email: bool, authenticat
 
     if not is_outgoing and not is_incoming:
         print(f"[sepay] skipping unknown tx type={tx_type_raw!r}")
-        return
+        return TxOutcome("skipped", "unknown_type")
 
     # str(): every neighbouring field is coerced, and a payload with a numeric
     # description would otherwise raise on .strip() — after the webhook was
@@ -337,7 +371,12 @@ async def _handle_transaction(payload: dict, *, trusted_email: bool, authenticat
     currency = str(data.get("currency") or "VND").upper().strip() or "VND"
 
     raw_date = data.get("transactionDate") or data.get("transaction_date") or ""
-    source_family = "email" if str(data.get("_source", "")).startswith("email_") else "sepay"
+    # The prefixes the resolver picks its extractor by, mapped by the helper the
+    # dedup reads column U with, so the three cannot disagree about a payload.
+    # Anything else is SePay, exactly as before.
+    source_label = str(data.get("_source") or "")
+    source_family = (sh.source_family(source_label)
+                     if source_label.startswith(("email_", "noti_")) else "sepay")
 
     # Identity, strongest available first.
     #
@@ -393,9 +432,21 @@ async def _handle_transaction(payload: dict, *, trusted_email: bool, authenticat
         if start_at is not None and tx_date_aware < start_at:
             excluded_reason = "before_ingestion_start"
     else:
-        max_age_minutes = (EMAIL_TX_MAX_AGE_MINUTES if source_family == "email"
-                           else TX_MAX_AGE_MINUTES)
-        age_minutes = (now - tx_date_aware).total_seconds() / 60
+        # A phone sends a notification late when it was offline, so noti has its
+        # own window rather than SePay's minutes.
+        if source_family == "email":
+            max_age_minutes = EMAIL_TX_MAX_AGE_MINUTES
+        elif source_family == "noti":
+            max_age_minutes = NOTI_TX_MAX_AGE_MINUTES
+        else:
+            max_age_minutes = TX_MAX_AGE_MINUTES
+        # The age is measured from `as_of`, when the event was received (only a
+        # notification passes one): a reprocess of a stored notification days
+        # later judges it as it arrived. Naive is Vietnam time; never later than now.
+        reference = now
+        if as_of is not None:
+            reference = min(tz.localize(as_of) if as_of.tzinfo is None else as_of.astimezone(tz), now)
+        age_minutes = (reference - tx_date_aware).total_seconds() / 60
         if age_minutes > max_age_minutes:
             excluded_reason = "older_than_max_age"
 
@@ -407,7 +458,7 @@ async def _handle_transaction(payload: dict, *, trusted_email: bool, authenticat
             amount=amount, currency=currency, tx_type=tx_type_label,
             reason=excluded_reason, description=description,
         )
-        return
+        return TxOutcome("excluded", excluded_reason)
 
     # ─── A cancellation reverses a row; it does not add one ──────
     if str(data.get("_event_kind") or "").strip() == "cancellation":
@@ -416,7 +467,7 @@ async def _handle_transaction(payload: dict, *, trusted_email: bool, authenticat
             amount=amount, currency=currency, description=description,
             tx_date_aware=tx_date_aware, resolved_account_id=resolved_account_id_for_cancel(data),
         )
-        return
+        return TxOutcome("cancellation")
 
     month_key = sh.fmt_month(tx_date)
 
@@ -431,7 +482,7 @@ async def _handle_transaction(payload: dict, *, trusted_email: bool, authenticat
             amount=amount, currency=currency, tx_type=tx_type_label,
             reason="cross_source_duplicate", description=description,
         )
-        return
+        return TxOutcome("duplicate", "cross_source")
 
     # ─── Account resolution ──────────────────────────────────
     # Returns matched | new_identifier | no_identifier (plan §4.2). The
@@ -451,11 +502,11 @@ async def _handle_transaction(payload: dict, *, trusted_email: bool, authenticat
             and sh.find_transaction_row_by_ref(legacy_ref) is not None):
         print(f"DEBUG: already written under its pre-upgrade reference {legacy_ref!r}, "
               f"now {ref_code!r} — ignoring")
-        return
+        return TxOutcome("duplicate", "same_ref")
 
     if sh.tx_exists(ref_code):
         print(f"DEBUG: duplicate webhook ignored, ref_code={ref_code!r}")
-        return
+        return TxOutcome("duplicate", "same_ref")
 
     # ─── INCOMING (Tiền vào) ──────────────────────────────────
     if is_incoming:
@@ -518,7 +569,7 @@ async def _handle_transaction(payload: dict, *, trusted_email: bool, authenticat
         if resolved.status == "new_identifier":
             await prompt_new_account(resolved.source_key, resolved.identifier, row_num)
             await prompt_zalo_new_account(resolved.source_key, resolved.identifier, row_num)
-        return
+        return TxOutcome("recorded")
 
     # ─── OUTGOING (Tiền ra) ───────────────────────────────────
     row_num = await _append_claimed_transaction(
@@ -577,7 +628,7 @@ async def _handle_transaction(payload: dict, *, trusted_email: bool, authenticat
             if resolved.status == "new_identifier":
                 await prompt_new_account(resolved.source_key, resolved.identifier, row_num)
                 await prompt_zalo_new_account(resolved.source_key, resolved.identifier, row_num)
-            return
+            return TxOutcome("recorded")
         else:
             # Keyword matched but category was deleted — notify user
             old_name = sh.bucket_label(matched["bucket_id"]) or matched["bucket_id"]
@@ -737,6 +788,7 @@ async def _handle_transaction(payload: dict, *, trusted_email: bool, authenticat
     if resolved.status == "new_identifier":
         await prompt_new_account(resolved.source_key, resolved.identifier, row_num)
         await prompt_zalo_new_account(resolved.source_key, resolved.identifier, row_num)
+    return TxOutcome("recorded")
 
 
 async def _maybe_notify_cashback(account_id: str, row_num: int):

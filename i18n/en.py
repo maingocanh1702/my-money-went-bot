@@ -297,4 +297,28 @@ STRINGS: dict[str, str] = {
         "list — reply with the number to categorize it. Zalo has no buttons, so "
         "every choice is made by number."
     ),
+
+    # ── Noti ingest alerts (handlers/noti_alerts.py) ──────────
+    # Never carry notification text: bank label, row number, time and counts only.
+    "noti.alert.parse_failed": (
+        "⚠️ A *{bank}* notification looks like a transaction but the bot could not read it "
+        "(row {row} of the Noti Inbox tab). It was NOT recorded: check the bank app or "
+        "email. After the parser is fixed, run `scripts/noti_reprocess.py`."
+    ),
+    "noti.alert.otp_tx_shaped": (
+        "⚠️ A *{bank}* notification at {time} was dropped because it contains OTP-like "
+        "wording, but it also looks like a transaction. Its text was not stored. Open the "
+        "bank app and check whether a transaction was missed."
+    ),
+    "noti.alert.inbox_trimmed": (
+        "🧹 The Noti Inbox tab reached its {cap}-row limit: the bot deleted the {count} "
+        "oldest rows. If you did not expect that many notifications, check for a device "
+        "that is sending in a loop."
+    ),
+    "noti.alert.credit_cap": (
+        "⚠️ {cap} credit-card spending notifications (repeats included) were sent on to the ledger today, so the "
+        "bot is holding the next ones in the Noti Inbox tab (status `parse_failed`, note `credit_daily_cap`) and has not "
+        "recorded them. If you did not spend that much, the `NOTI_SECRET` token may have leaked: "
+        "change it on Railway. Tomorrow run `scripts/noti_reprocess.py` to record the real ones."
+    ),
 }

@@ -36,6 +36,14 @@ EXPECTED_DIVERGENCE=(
                                         # privacy guard, private's checks its Techcombank parser and
                                         # that it has a CI workflow at all
   .env.example                          # public-only: the Postgres source-of-truth variables
+  tests/unit/test_noti_webhook.py       # one test skipped here: it needs the private Techcombank email parser
+  docs/noti/README.md                   # setup steps name the deployment; private names its own service
+  prompts                               # private-only: the build prompts for its own deployment
+  _exported.json                        # private-only: export record of its owner's captured pushes
+  test_noti_pipeline.py                 # synthetic SePay keys from the privacy guard's allowlist here
+  test_noti_reconcile.py                # same
+  test_noti_timing_report.py            # same
+  test_noti_reprocess.py                # placeholder hostname from the privacy guard's allowlist here
 )
 
 echo "public : $(git rev-parse --short HEAD)"

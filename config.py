@@ -92,6 +92,28 @@ CRON_SECRET = os.environ.get("CRON_SECRET", "")
 # Tự đặt 1 chuỗi random, điền vào cả đây và trong Google Apps Script
 EMAIL_SECRET = os.environ.get("EMAIL_SECRET", "")
 
+# Phone-notification ingest (POST /webhook/notification): bank-app push
+# notifications forwarded by an Android app or an iOS Shortcut, authenticated
+# with "Authorization: Bearer <NOTI_SECRET>". Unset = the endpoint answers 503
+# (fail closed). Deliberately NOT in the production-required list below: a
+# deploy that lands before the variable exists must not stop the bot booting.
+NOTI_SECRET = os.environ.get("NOTI_SECRET", "").strip()
+# process (default) = store the notification in the "Noti Inbox" tab, then parse
+# it and record it as a transaction through the same pipeline as email and SePay.
+# capture = store the raw row only and never record anything. Any other value
+# behaves as capture (handlers/noti_ingest.py) and is warned about at startup.
+NOTI_MODE = os.environ.get("NOTI_MODE", "process").strip().lower() or "process"
+NOTI_MAX_BODY_CHARS = _env_int("NOTI_MAX_BODY_CHARS", 2000, min_value=100)
+# Per device. The token as a whole also has a fixed ceiling (handlers/noti_ingest.py):
+# every capture spends Google Sheets API quota that SePay, email and Telegram share.
+NOTI_RATE_LIMIT_PER_MIN = _env_int("NOTI_RATE_LIMIT_PER_MIN", 5, min_value=1)
+# "Noti Inbox" holds raw notification text (memos, names), so rows older than this
+# are deleted; it must not pile up in the sheet forever.
+NOTI_INBOX_RETENTION_DAYS = _env_int("NOTI_INBOX_RETENTION_DAYS", 30, min_value=1)
+# Hard cap on inbox rows. The 10M-cell limit is per workbook and shared with the
+# Transactions tab: a full workbook fails every append, the money path included.
+NOTI_INBOX_MAX_ROWS = _env_int("NOTI_INBOX_MAX_ROWS", 20000, min_value=100)
+
 # Words to ignore when guessing a merchant name from a transfer description.
 # Vietnamese transfers embed the sender's own name, so add yours here (comma
 # separated, no accents) to stop the bot learning it as a merchant:
@@ -129,6 +151,9 @@ SEPAY_LEGACY_REF_LOOKUP = _env_bool("SEPAY_LEGACY_REF_LOOKUP", True)
 # vào tab Excluded Events).
 TX_MAX_AGE_MINUTES = _env_int("TX_MAX_AGE_MINUTES", 10, min_value=1)
 EMAIL_TX_MAX_AGE_MINUTES = _env_int("EMAIL_TX_MAX_AGE_MINUTES", 7 * 24 * 60, min_value=1)
+# A phone holds a notification it could not send (no network, bot down) and sends
+# it later; the Android outbox keeps them 7 days, so the default is email's window.
+NOTI_TX_MAX_AGE_MINUTES = _env_int("NOTI_TX_MAX_AGE_MINUTES", EMAIL_TX_MAX_AGE_MINUTES, min_value=1)
 
 # Zalo Bot Platform — enable to receive transaction notifications on Zalo
 # Tạo bot tại: mở Zalo → tìm "Zalo Bot Manager" → Tạo bot
@@ -186,3 +211,4 @@ class SHEETS:
     MCC_MAP          = "MCC Map"
     PROCESSED_REFS   = "Processed Refs"
     EXCLUDED_EVENTS  = "Excluded Events"
+    NOTI_INBOX       = "Noti Inbox"
