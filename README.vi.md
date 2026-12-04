@@ -6,9 +6,11 @@
 
 [🇬🇧 English](README.md)
 
-![My Money Went Bot — automatic transaction tracking for Vietnamese bank accounts and cards, credit and debit, written to a Google Sheet you own and categorized from Telegram or Zalo](docs/screenshots/banner.png)
+![My Money Went Bot — automatic transaction tracking for Vietnamese bank accounts and cards, credit and debit, written to a Google Sheet you own and categorized from Telegram or Zalo; new: a free iOS Shortcut forwards bank-app notifications, no SePay fee](docs/screenshots/banner.png)
 
 **Tự động theo dõi giao dịch thẻ — tín dụng lẫn ghi nợ — và tài khoản ngân hàng Việt Nam.** Mỗi giao dịch tự vào Google Sheet của bạn và được phân loại ngay trong **Telegram** — hoặc **Zalo**, nếu đó là chỗ bạn ở. Không nhập tay, không đưa login ngân hàng, không lưu data ở bên thứ ba.
+
+📱 **Mới — không cần trả phí SePay.** Trên iPhone iOS 27, một Shortcut miễn phí chuyển thẳng noti của app ngân hàng lên bot: không SePay, không ApiPay, không mất phí theo giao dịch. Đã hỗ trợ Techcombank, thêm ngân hàng khác chỉ cần một parser nhỏ. [Xem cách hoạt động →](#app-ngân-hàng-bất-kỳ--qua-noti-đẩy)
 
 > 🙏 **Credits:** xây dựng dựa trên các pattern từ [`maddyle8124/spend-less-bot`](https://github.com/maddyle8124/spend-less-bot). Cảm ơn Maddy rất nhiều — không có repo gốc này thì My Money Went cũng không có.
 
@@ -36,6 +38,10 @@ Tất cả đều bắt buộc — thiếu một biến là bot không khởi đ
 
 Sau đó hướng dẫn tôi set Telegram webhook, set SePay webhook, thêm Google Apps
 Script để chuyển email thông báo thẻ, và test bot.
+
+Nếu tôi không muốn dùng SePay, hướng dẫn tôi đường Shortcut iOS 27 miễn phí
+(docs/noti/capture-ios27-shortcut.md, với NOTI_SECRET). Vẫn phải đặt
+SEPAY_SECRET (chuỗi ngẫu nhiên dài bất kỳ) vì bot kiểm tra biến này khi khởi động.
 
 Tôi có dùng Zalo. Khi Telegram chạy được rồi, hướng dẫn tôi thêm Zalo làm kênh
 thứ hai: tạo bot trong Zalo Bot Manager, lấy ZALO_CHAT_ID bằng
@@ -65,6 +71,10 @@ All of them are mandatory — the bot refuses to start if any is missing.
 Then help me set the Telegram webhook, set the SePay webhook, add the Google
 Apps Script that forwards my card notification emails, and test the bot.
 
+If I do not want SePay, set up the free iOS 27 Shortcut path instead
+(docs/noti/capture-ios27-shortcut.md, with NOTI_SECRET). SEPAY_SECRET still
+has to be set, to any long random string, because the bot checks it at boot.
+
 I also use Zalo. After Telegram works, walk me through adding Zalo as a second
 channel: creating the bot in Zalo Bot Manager, finding my ZALO_CHAT_ID with
 scripts/zalo_get_updates.py, and setting ZALO_ENABLED, ZALO_BOT_TOKEN,
@@ -89,10 +99,11 @@ vào *đâu*, không cần biết giá trị của bạn là gì.
 
 ![How it works — a bank account transaction arrives by SePay webhook and a card swipe, credit or debit, arrives as a notification email via Gmail and Apps Script; the bot deduplicates, resolves the account and categorizes it; the row lands in your Google Sheet and comes back to you on Telegram or Zalo](docs/screenshots/how-it-works.png)
 
-**My Money Went Bot là bot theo dõi chi tiêu cá nhân sống trong chat Telegram — hoặc Zalo — của bạn.** Nó bắt giao dịch ngay khi vừa phát sinh, từ hai nguồn cùng lúc:
+**My Money Went Bot là bot theo dõi chi tiêu cá nhân sống trong chat Telegram — hoặc Zalo — của bạn.** Nó bắt giao dịch ngay khi vừa phát sinh, từ ba nguồn cùng lúc — dùng một nguồn hay cả ba đều được:
 
 - **Tài khoản ngân hàng Việt Nam** — link với [SePay](https://sepay.vn), mọi khoản chuyển khoản, thanh toán thẻ hay nhận lương đều về dưới dạng webhook trong vài giây. Gói Free của SePay đủ 50 giao dịch/tháng — xem [SePay tính phí thế nào](#sepay-tính-phí-thế-nào).
 - **Thẻ — tín dụng và ghi nợ (debit)** — ngân hàng gửi email cho mỗi lần quẹt, và một Google Apps Script nhỏ chuyển email đó tới bot. Hai loại thẻ đi chung một đường; thẻ debit không cần code riêng, chỉ cần ngân hàng có gửi email báo giao dịch. Cách này cũng phủ luôn các ngân hàng SePay chưa ký. Không tốn phí.
+- **Noti đẩy của app ngân hàng — mới, miễn phí** — Shortcut trên iPhone iOS 27 (hoặc app nghe noti trên Android) chuyển từng noti của app ngân hàng lên bot. Không cần tài khoản SePay hay ApiPay, không mất phí theo giao dịch; điện thoại của bạn làm việc đó. Hiện hỗ trợ Techcombank; xem [App ngân hàng bất kỳ — qua noti đẩy](#app-ngân-hàng-bất-kỳ--qua-noti-đẩy).
 
 Dù đến bằng đường nào, giao dịch đều được ghi vào Google Sheet *của bạn*, gắn đúng tài khoản gốc, và phân loại bằng một cú tap — hoặc không cần tap, khi bạn đã dạy bot một keyword rule. `/report` sau đó cắt theo tài khoản, theo danh mục, theo tuần / tháng / quý / năm.
 
@@ -145,6 +156,7 @@ Các app tài chính cá nhân (Money Lover, Misa, MoneyKeeper, ...) thường �
 - **Bạn phân loại 1 lần.** Auto-categorize qua `/keywords` giúp tx định kỳ (Spotify, Grab, ...) skip luôn picker.
 - **Report khớp với mô hình thực tế** — per-account *và* per-category, theo week/month/quarter/year. Không chỉ là "biểu đồ category theo tháng".
 - **Không phải nhập tay khoản nào.** Cả chuyển khoản ngân hàng lẫn lần quẹt thẻ đều tự vào sheet, nên sổ sách đầy đủ chứ không phải chỉ những gì bạn nhớ để gõ.
+- **Không bắt buộc dịch vụ trả phí ở giữa.** Noti ngân hàng do chính điện thoại bạn chuyển lên đi thẳng vào bot, nên SePay là lựa chọn, không phải điều kiện.
 
 ---
 
@@ -304,7 +316,8 @@ Cake là ví dụ có sẵn. **Thẻ nào — tín dụng hay debit — và ngâ
 | Yêu cầu | Lấy ở đâu |
 |---|---|
 | Tài khoản Telegram | Chắc bạn có rồi |
-| Tài khoản [SePay](https://sepay.vn) | Kết nối tài khoản bank VN của bạn (gói Free: 50 tx/tháng) |
+| Tài khoản [SePay](https://sepay.vn) *(tùy chọn)* | Kết nối tài khoản bank VN của bạn (gói Free: 50 tx/tháng). Bỏ qua nếu dùng đường noti đẩy |
+| iPhone iOS 27 *(tùy chọn)* | Cho đường noti đẩy miễn phí: Shortcut chuyển noti của app ngân hàng lên bot. Android cũng dùng được |
 | Tài khoản Google | Cho Google Sheets + Google Cloud — và Gmail + Apps Script nếu dùng đường email |
 | Server có HTTPS public | [Railway](https://railway.app) đơn giản nhất. Hoặc Ubuntu VPS + [ngrok](https://ngrok.com) cho test. |
 | Python 3.11+ | Trên server / Railway |
@@ -342,7 +355,8 @@ nhắc điều đó so với ~130.000đ/tháng tiết kiệm được.
 
 | Dịch vụ | Gói free | 150 giao dịch/tháng dùng hết bao nhiêu |
 |---|---|---|
-| **SePay** | 50 giao dịch/tháng | Chỉ đếm **tiền vào** — xem bên dưới |
+| **Shortcut iOS** (noti đẩy) | miễn phí, không giới hạn | không tốn gì: điện thoại chuyển từng noti |
+| **SePay** *(tùy chọn)* | 50 giao dịch/tháng | Chỉ đếm **tiền vào** — xem bên dưới |
 | **Telegram Bot API** | không giới hạn | — |
 | **Zalo Bot Platform** | 3.000 tin/tháng ([kiểm tra điều khoản hiện tại](https://bot.zapps.me/docs/)) | ~300–440 tin (10–15%) |
 | **Google Sheets API** | quota rộng | còn xa mới chạm |
@@ -624,7 +638,7 @@ Với ngân hàng SePay chưa hỗ trợ, hoặc muốn ghi nhanh hơn, điện 
 
 ## Architecture
 
-Hai đầu vào, một pipeline, một spreadsheet.
+Ba đầu vào, một pipeline, một spreadsheet. Sơ đồ dưới vẽ hai đầu vào có từ trước; đầu vào thứ ba, noti đẩy của app ngân hàng từ điện thoại, đi vào `POST /webhook/notification` rồi nhập chung pipeline (`handlers/noti_parser.py` thay cho `email_parser`).
 
 ```
  tài khoản ngân hàng                    thẻ (tín dụng + debit) / ngân hàng khác

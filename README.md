@@ -5,9 +5,11 @@
 
 [🇻🇳 Tiếng Việt](README.vi.md)
 
-![My Money Went Bot — automatic transaction tracking for Vietnamese bank accounts and cards, credit and debit, written to a Google Sheet you own and categorized from Telegram or Zalo](docs/screenshots/banner.png)
+![My Money Went Bot — automatic transaction tracking for Vietnamese bank accounts and cards, credit and debit, written to a Google Sheet you own and categorized from Telegram or Zalo; new: a free iOS Shortcut forwards bank-app notifications, no SePay fee](docs/screenshots/banner.png)
 
 **Automatic transaction tracking for your Vietnamese bank accounts and your cards — credit and debit alike.** Every transaction lands in a Google Sheet you own and gets categorized from **Telegram** — or from **Zalo**, if that is where you live. No manual entry, no bank login, no third-party data store.
+
+📱 **New — no SePay subscription needed.** On an iPhone with iOS 27, a free Shortcut forwards your bank app's own push notifications straight to the bot: no SePay, no ApiPay, nothing to pay per transaction. Techcombank is supported today and adding another bank is one small parser. [How it works →](#any-bank-app--via-push-notifications)
 
 > 🙏 **Credits:** built on top of patterns from [`maddyle8124/spend-less-bot`](https://github.com/maddyle8124/spend-less-bot). Big thanks to Maddy — without that seed this wouldn't exist.
 
@@ -38,6 +40,10 @@ All of them are mandatory — the bot refuses to start if any is missing.
 Then help me set the Telegram webhook, set the SePay webhook, add the Google
 Apps Script that forwards my card notification emails, and test the bot.
 
+If I do not want SePay, set up the free iOS 27 Shortcut path instead
+(docs/noti/capture-ios27-shortcut.md, with NOTI_SECRET). SEPAY_SECRET still
+has to be set, to any long random string, because the bot checks it at boot.
+
 I also use Zalo. After Telegram works, walk me through adding Zalo as a second
 channel: creating the bot in Zalo Bot Manager, finding my ZALO_CHAT_ID with
 scripts/zalo_get_updates.py, and setting ZALO_ENABLED, ZALO_BOT_TOKEN,
@@ -65,6 +71,10 @@ Tất cả đều bắt buộc — thiếu một biến là bot không khởi đ
 Sau đó hướng dẫn tôi set Telegram webhook, set SePay webhook, thêm Google Apps
 Script để chuyển email thông báo thẻ, và test bot.
 
+Nếu tôi không muốn dùng SePay, hướng dẫn tôi đường Shortcut iOS 27 miễn phí
+(docs/noti/capture-ios27-shortcut.md, với NOTI_SECRET). Vẫn phải đặt
+SEPAY_SECRET (chuỗi ngẫu nhiên dài bất kỳ) vì bot kiểm tra biến này khi khởi động.
+
 Tôi có dùng Zalo. Khi Telegram chạy được rồi, hướng dẫn tôi thêm Zalo làm kênh
 thứ hai: tạo bot trong Zalo Bot Manager, lấy ZALO_CHAT_ID bằng
 scripts/zalo_get_updates.py, set ZALO_ENABLED, ZALO_BOT_TOKEN, ZALO_CHAT_ID và
@@ -89,10 +99,11 @@ assistant only ever needs to know *where* to click, not what your values are.
 
 ![How it works — a bank account transaction arrives by SePay webhook and a card swipe, credit or debit, arrives as a notification email via Gmail and Apps Script; the bot deduplicates, resolves the account and categorizes it; the row lands in your Google Sheet and comes back to you on Telegram or Zalo](docs/screenshots/how-it-works.png)
 
-**My Money Went Bot is a personal expense tracker that lives in your Telegram — or Zalo — chat.** It catches your transactions the moment they happen, from two sources at once:
+**My Money Went Bot is a personal expense tracker that lives in your Telegram — or Zalo — chat.** It catches your transactions the moment they happen, from three sources at once — use any one of them, or all:
 
 - **Vietnamese bank accounts** — link them to [SePay](https://sepay.vn) and every transfer, card payment or salary arrives as a webhook within seconds. SePay's free plan covers 50 transactions a month; see [What SePay costs](#what-sepay-costs).
 - **Cards — credit and debit** — your bank emails you for every swipe, and a small Google Apps Script forwards those emails to the bot. Both card types travel the identical path; a debit card needs no code of its own, only an alert email. This also covers any bank SePay hasn't signed. Costs nothing.
+- **Your bank app's push notifications — new, free** — an iOS 27 Shortcut (or an Android notification listener) forwards each notification from your bank app to the bot. No SePay or ApiPay account and no per-transaction fee; the phone does the work. Techcombank today; see [Any bank app — via push notifications](#any-bank-app--via-push-notifications).
 
 Either way the transaction is written to a Google Sheet *you own*, tagged with the account it came from, and categorized with one tap — or with no tap at all, once you've taught the bot a keyword rule. `/report` then slices everything by account, by category, and by week / month / quarter / year.
 
@@ -145,6 +156,7 @@ Most personal finance apps (Money Lover, Misa, MoneyKeeper, ...) want your bank 
 - **You categorize once.** Auto-categorization via `/keywords` means recurring tx (Spotify, Grab, ...) skip the picker.
 - **Reports match your real model** — per-account *and* per-category, across week/month/quarter/year. Not just "monthly category bar chart".
 - **Nothing is entered by hand.** Both a bank transfer and a card swipe reach the sheet on their own, so the record is complete rather than whatever you remembered to type in.
+- **No paid middleman required.** Bank notifications forwarded by your own phone feed the bot directly, so SePay is an option, not a requirement.
 
 ---
 
@@ -304,7 +316,8 @@ The phone forwards each notification from the bank app you pick; the bot parses 
 | Requirement | Where to get it |
 |---|---|
 | Telegram account | You probably have one |
-| [SePay](https://sepay.vn) account | Connects to your Vietnamese bank accounts (free plan: 50 tx/month) |
+| [SePay](https://sepay.vn) account *(optional)* | Connects to your Vietnamese bank accounts (free plan: 50 tx/month). Skip it if you use the push-notification path |
+| iPhone with iOS 27 *(optional)* | For the free push-notification path: a Shortcut forwards your bank app's notifications. Android works too |
 | Google account | For Google Sheets + Google Cloud — and Gmail + Apps Script if you use the email path |
 | Server with public HTTPS | [Railway](https://railway.app) is simplest. Or an Ubuntu VPS + [ngrok](https://ngrok.com) for testing. |
 | Python 3.11+ | On your server / Railway |
@@ -344,7 +357,8 @@ holding your real spending history, weigh that against the ~130,000đ/month it s
 
 | Service | Free tier | What 150 transactions/month uses |
 |---|---|---|
-| **SePay** | 50 transactions/month | Counts **incoming only** — see below |
+| **iOS Shortcut** (push notifications) | free, no quota | nothing: your phone forwards each notification |
+| **SePay** *(optional)* | 50 transactions/month | Counts **incoming only** — see below |
 | **Telegram Bot API** | unlimited | — |
 | **Zalo Bot Platform** | 3,000 messages/month ([check current terms](https://bot.zapps.me/docs/)) | ~300–440 (10–15%) |
 | **Google Sheets API** | ample quotas | far below them |
@@ -630,7 +644,7 @@ For a bank SePay does not cover, or to record faster, the phone can forward the 
 
 ## Architecture
 
-Two inputs, one pipeline, one spreadsheet.
+Three inputs, one pipeline, one spreadsheet. The diagram shows the two longest-standing ones; the third, bank-app push notifications from your phone, enters at `POST /webhook/notification` and joins the same pipeline (`handlers/noti_parser.py` instead of `email_parser`).
 
 ```
  bank accounts                          cards (credit + debit) / other banks
