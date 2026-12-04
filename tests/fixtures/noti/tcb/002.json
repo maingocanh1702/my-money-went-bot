@@ -1,0 +1,22 @@
+{
+  "payload": {
+    "platform": "ios",
+    "bank_hint": "tcb",
+    "app_id": "",
+    "title": "+ VND 10,000",
+    "subtitle": "",
+    "body": "Account: ******2222\nBalance: VND 99,999\nNGUYEN VAN A chuyen tien",
+    "posted_at": "Dec 4, 2026 at 5:27 PM",
+    "notif_key": "",
+    "device_id": "fixture-device",
+    "client_version": "ios-shortcut-1"
+  },
+  "expected": {
+    "amount": 10000.0,
+    "direction": "in",
+    "currency": "VND",
+    "transaction_date": "2026-12-04T17:27:00+07:00",
+    "account_hint": "****2222",
+    "cancellation": false
+  }
+}

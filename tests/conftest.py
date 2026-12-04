@@ -28,6 +28,15 @@ def _col_letter_to_idx(letter: str) -> int:
     return n - 1
 
 
+def _idx_to_col_letter(idx: int) -> str:
+    """0→A, 25→Z, 26→AA (inverse of _col_letter_to_idx)."""
+    letters, n = "", idx + 1
+    while n:
+        n, rem = divmod(n - 1, 26)
+        letters = chr(ord("A") + rem) + letters
+    return letters
+
+
 _RANGE_RE = re.compile(r"^([A-Z]+)(\d+)(?::([A-Z]+)(\d+))?$")
 
 
@@ -42,6 +51,10 @@ class FakeWorksheet:
         self._row_count: int = 100_000  # simulate large sheet
         self._col_count: int = 26       # gspread's default new-sheet width
         self.title: str = "FakeSheet"
+        self.value_input_options: list = []  # one entry per append_row call
+        # One {"range", "value_input_option", "raw"} per update call, as passed (None = omitted).
+        self.update_calls: list[dict] = []
+        self.delete_calls: list[tuple[int, int]] = []  # (start, end) per delete_rows call
         if header:
             self._rows.append([str(c) for c in header])
 
@@ -109,7 +122,11 @@ class FakeWorksheet:
         self._ensure_size(idx_r, idx_c)
         self._rows[idx_r][idx_c] = str(value) if value is not None else ""
 
-    def update(self, range_str: str, values: list[list]):
+    def update(self, range_str: str, values: list[list], *,
+               value_input_option: str | None = None, raw: bool | None = None):
+        # The repo calls update(range, values), the legacy order gspread 6 still accepts.
+        self.update_calls.append(
+            {"range": range_str, "value_input_option": value_input_option, "raw": raw})
         m = _RANGE_RE.match(range_str.strip())
         if not m:
             raise ValueError(f"FakeWorksheet.update: bad range {range_str!r}")
@@ -127,8 +144,22 @@ class FakeWorksheet:
         # Pad any missing cells in the range
         self._ensure_size(end_r, end_c)
 
-    def append_row(self, row: list):
+    def append_row(self, row: list, value_input_option: str | None = None):
+        # gspread's keyword; recorded so a test can assert text went in as RAW.
+        self.value_input_options.append(value_input_option)
         self._rows.append([str(v) if v is not None else "" for v in row])
+        # gspread returns the values.append response; updatedRange names the row written.
+        n, last = len(self._rows), _idx_to_col_letter(max(1, len(row)) - 1)
+        title = self.title.replace("'", "''")
+        return {"updates": {"updatedRange": f"'{title}'!A{n}:{last}{n}"}}
+
+    def delete_rows(self, start_index: int, end_index: int | None = None):
+        """gspread semantics: 1-based and inclusive; no end_index deletes one row."""
+        end_index = start_index if end_index is None else end_index
+        if start_index < 1 or end_index < start_index or end_index > self.row_count:
+            raise ValueError(f"FakeWorksheet.delete_rows: bad range {start_index}..{end_index}")
+        self.delete_calls.append((start_index, end_index))
+        del self._rows[start_index - 1:end_index]
 
     def batch_update(self, data: list[dict]):
         """Mimic gspread's batch_update — each entry is {range, values}.
@@ -154,6 +185,7 @@ class FakeSpreadsheet:
 
     def add_worksheet(self, title: str, rows: int = 100, cols: int = 26) -> FakeWorksheet:
         ws = FakeWorksheet()
+        ws.title = title
         self._sheets[title] = ws
         return ws
 

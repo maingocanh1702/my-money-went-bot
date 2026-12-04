@@ -297,4 +297,27 @@ STRINGS: dict[str, str] = {
         "reply đúng con số để phân loại. Zalo không có nút bấm nên mọi lựa chọn "
         "đều theo kiểu đánh số."
     ),
+
+    # ── Noti ingest alerts (handlers/noti_alerts.py) ──────────
+    # Never carry notification text: bank label, row number, time and counts only.
+    "noti.alert.parse_failed": (
+        "⚠️ Noti của *{bank}* trông giống giao dịch nhưng bot chưa đọc được "
+        "(dòng {row} trong tab Noti Inbox). Giao dịch này CHƯA được ghi: kiểm tra app "
+        "ngân hàng hoặc email. Sau khi sửa parser, chạy `scripts/noti_reprocess.py`."
+    ),
+    "noti.alert.otp_tx_shaped": (
+        "⚠️ Một noti của *{bank}* lúc {time} bị bỏ vì có chữ giống mã OTP, nhưng cũng "
+        "trông giống giao dịch. Nội dung không được lưu. Mở app ngân hàng kiểm tra "
+        "xem có giao dịch nào bị sót không."
+    ),
+    "noti.alert.inbox_trimmed": (
+        "🧹 Tab Noti Inbox chạm giới hạn {cap} dòng: bot đã xoá {count} dòng cũ nhất. "
+        "Nếu không mong đợi chừng đó noti, kiểm tra xem có thiết bị nào đang gửi lặp."
+    ),
+    "noti.alert.credit_cap": (
+        "⚠️ Hôm nay đã có {cap} noti chi tiêu thẻ tín dụng (kể cả noti gửi lặp) được chuyển vào sổ, bot giữ lại các noti thẻ tín dụng "
+        "tiếp theo trong tab Noti Inbox (status `parse_failed`, note `credit_daily_cap`) và chưa ghi. "
+        "Nếu bạn không tiêu nhiều như vậy, token `NOTI_SECRET` có thể đã bị lộ: hãy đổi token trên Railway. "
+        "Ngày mai chạy `scripts/noti_reprocess.py` để ghi các noti thật."
+    ),
 }

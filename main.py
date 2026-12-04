@@ -68,6 +68,8 @@ from handlers.report      import cmd_report, handle_report_callback
 from handlers.lang        import cmd_lang, handle_lang_callback
 from handlers.zalo_render import render_zalo_logged_summary
 from handlers import zalo_queue as zq
+from handlers import noti_ingest, noti_reprocess
+from handlers.noti_inbox_maintenance import run_noti_inbox_maintenance
 
 # The interactive docs enumerate every webhook and trigger route, and spell
 # out how /trigger/* authenticates. A bot moving real money has no use for
@@ -91,6 +93,8 @@ async def _set_telegram_commands_safe():
 async def on_startup():
     import os
     print(f"[startup] running on port {os.environ.get('PORT', 8000)}")
+    for note in noti_ingest.startup_warnings():
+        print(f"[startup] {note}")
     asyncio.create_task(_set_telegram_commands_safe())
 
 
@@ -200,6 +204,18 @@ async def _process_email(payload: dict):
         import traceback
         print("ERROR [email]:", traceback.format_exc())
         return False
+
+
+# ─── Phone notification ingest (Android app / iOS Shortcut → bot) ─
+@app.post("/webhook/notification")
+async def webhook_notification(request: Request):
+    """Bank push notification from a phone: raw row to "Noti Inbox", then (NOTI_MODE=process, the
+    default) parsed and recorded like an email or SePay transaction.
+
+    Auth is "Authorization: Bearer <NOTI_SECRET>"; everything else (limits, validation, OTP
+    screening, the sheet write, processing) lives in handlers/noti_ingest.py.
+    """
+    return await noti_ingest.handle_notification_request(request)
 
 
 # ─── Zalo Bot Platform webhook ────────────────────────────────
@@ -3079,7 +3095,68 @@ async def trigger_daily_recap(secret: str = Query(default=""), authorization: st
     if not _cron_authorized(secret, authorization):
         return JSONResponse({"error": True, "message": "invalid cron secret"}, status_code=403)
     asyncio.create_task(send_daily_recap())
+    asyncio.create_task(run_noti_inbox_maintenance())
     return {"ok": True}
+
+
+@app.post("/trigger/noti-inbox-maintenance")
+async def trigger_noti_inbox_maintenance(secret: str = Query(default=""), authorization: str | None = Header(default=None)):
+    """Daily: delete Noti Inbox rows older than NOTI_INBOX_RETENTION_DAYS (they hold notification text).
+    Scheduled on its own because /trigger/daily-recap is not scheduled anywhere (phase1.md, decision 5)."""
+    if not _cron_authorized(secret, authorization):
+        return JSONResponse({"error": True, "message": "invalid cron secret"}, status_code=403)
+    asyncio.create_task(run_noti_inbox_maintenance())
+    return {"ok": True}
+
+
+@app.post("/trigger/noti-reprocess")
+async def trigger_noti_reprocess(
+    secret: str = Query(default=""), authorization: str | None = Header(default=None),
+    since: str = Query(default=""), dry_run: str = Query(default="1"), limit: str = Query(default=""),
+    include_capture: str = Query(default="0"), include_unmarked: str = Query(default="0"),
+    after_row: str = Query(default=""),
+):
+    """Run Noti Inbox rows through the pipeline again, INSIDE this process (scripts/noti_reprocess.py calls this).
+
+    The pipeline's write ordering is per process, so it must not run in a second one next to the live bot.
+    DRY RUN BY DEFAULT: only dry_run=0 or dry_run=false processes, and a real run is refused (409 capture_mode) while
+    NOTI_MODE is not process. limit is clamped to 1..100 (default 20); since is an ISO date or datetime (Vietnam
+    time when naive); (since, after_row) is the cursor a call answers with (next_since, next_after_row): a row is
+    selected only strictly after it. include_capture / include_unmarked (only 1 or true) add the captured rows stored
+    in capture mode / the Phase 0 samples with no note. Answers counts only: 200 with them, 409 when a run is already
+    going or the bot is not in process mode, 503 with the exception class name when the inbox cannot be read, 422
+    for a bad since / limit / after_row (checked after the secret, so a caller without it learns nothing about the
+    route).
+    """
+    if not _cron_authorized(secret, authorization):
+        return JSONResponse({"error": True, "message": "invalid cron secret"}, status_code=403)
+    try:
+        since_at = noti_reprocess.parse_since(since)
+    except ValueError:
+        return JSONResponse({"error": "invalid since"}, status_code=422)
+    try:
+        batch_size = int(limit) if limit.strip() else noti_reprocess.DEFAULT_LIMIT
+    except ValueError:
+        return JSONResponse({"error": "invalid limit"}, status_code=422)
+    try:
+        cursor_row = int(after_row) if after_row.strip() else 0
+    except ValueError:
+        return JSONResponse({"error": "invalid after_row"}, status_code=422)
+    result = await noti_reprocess.run_reprocess(
+        since=since_at,
+        dry_run=dry_run.strip().lower() not in ("0", "false"),
+        limit=max(1, min(batch_size, noti_reprocess.MAX_LIMIT)),
+        include_capture=include_capture.strip().lower() in ("1", "true"),
+        include_unmarked=include_unmarked.strip().lower() in ("1", "true"),
+        after_row=max(0, cursor_row),
+    )
+    if result.get("busy"):
+        return JSONResponse({"error": "busy"}, status_code=409)
+    if result.get("refused"):
+        return JSONResponse({"error": result["refused"]}, status_code=409)
+    if "error" in result:
+        return JSONResponse({"error": result["error"]}, status_code=503)
+    return result
 
 
 

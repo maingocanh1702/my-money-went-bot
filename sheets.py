@@ -4,6 +4,7 @@ import math
 import re
 import time
 import threading
+from contextlib import contextmanager
 import gspread
 from gspread.exceptions import APIError
 from gspread.http_client import HTTPClient
@@ -192,18 +193,34 @@ def _last_col_letter(n: int) -> str:
     return letters
 
 
-def row_source_family(row: list) -> str:
-    """Read the source family out of column U (index 20), e.g. "sepay" or "email".
+def source_family(label) -> str:
+    """The family of a source label or a column-U key prefix: "email_tcb" -> "email", "noti_tcb" -> "noti".
 
-    Column U holds the raw source_key — "sepay:1903999888", "email_cake:cake_cc".
-    Legacy rows and rows written without a resolved source leave it blank, and
-    "" deliberately means *unknown*, never "same source as the caller".
+    Cross-source dedup pairs only rows of DIFFERENT families, so every place that
+    derives one goes through here: a family spelled two ways would turn two
+    notifications from one bank into a "cross-source" pair and drop a real
+    transaction. "email" keeps its historic prefix test (anything starting with
+    "email"), so nothing an email path produced changes family. Anything else is
+    returned lower-cased as it is ("sepay"); "" means unknown.
+    """
+    family = str(label or "").strip().lower()
+    if family.startswith("email"):
+        return "email"
+    if family.startswith("noti_"):
+        return "noti"
+    return family
+
+
+def row_source_family(row: list) -> str:
+    """Read the source family out of column U (index 20): "sepay", "email" or "noti".
+
+    Column U holds the raw source_key — "sepay:1903999888", "email_cake:cake_cc",
+    "noti_tcb:****1111". Legacy rows and rows written without a resolved source
+    leave it blank, and "" deliberately means *unknown*, never "same source as
+    the caller".
     """
     if len(row) > 20 and row[20]:
-        family = str(row[20]).split(":", 1)[0].strip().lower()
-        if family.startswith("email"):
-            return "email"
-        return family
+        return source_family(str(row[20]).split(":", 1)[0])
     return ""
 
 
@@ -694,10 +711,13 @@ def bootstrap_buckets_from_previous_month(month_key: str, *, reset_allocated: bo
 
 
 # -----------------------------------------------------
-# Fuzzy Dedup (cross-source: SePay + email)
+# Fuzzy Dedup (cross-source: SePay, email, phone notification)
 # -----------------------------------------------------
 DEDUP_WINDOW_SEC   = 180   # 3 phút
-DEDUP_LOOKBACK_ROWS = 50   # chỉ đọc 50 rows gần nhất
+# How far back an email-vs-SePay pair is looked for, counted in rows that are not
+# noti rows. A pair with a phone notification on either side is looked for in
+# every row (find_recent_duplicate).
+DEDUP_LOOKBACK_ROWS = 50
 
 _TYPE_MAP = {
     "in":      "tiền vào", "credit":  "tiền vào", "tiền vào": "tiền vào",
@@ -784,13 +804,262 @@ def record_excluded_event(*, ref_code: str, source: str, occurred_at: str, amoun
         return False
 
 
+# -----------------------------------------------------
+# Noti Inbox — raw bank push notifications forwarded from a phone
+# -----------------------------------------------------
+NOTI_INBOX_HEADER = [
+    "received_at", "platform", "bank_hint", "app_id", "title", "subtitle", "body",
+    "posted_at", "notif_key", "device_id", "client_version", "status", "note",
+]
+
+
+def _ensure_noti_inbox_tab():
+    return _ensure_tab_with_header(S.NOTI_INBOX, NOTI_INBOX_HEADER, rows=1000)
+
+
+# The endpoint writes from worker threads. Without this lock two first captures can both
+# create the tab, or the second can append at A1 before the first has written the header,
+# and the header write then overwrites a row that was already answered 200.
+_noti_inbox_lock = threading.Lock()
+# The wait is bounded: one Sheets call that never returns (the shared client has no HTTP timeout) would
+# otherwise hold the lock forever and every later capture would queue behind it for good. They get a
+# retryable error instead.
+_NOTI_INBOX_LOCK_WAIT_SEC = 60
+# received_at .. client_version: the cells a notification is written with. Only L:M (status,
+# note) change after the append, so these identify the row when it is looked up again.
+_NOTI_INBOX_IDENTITY_COLS = NOTI_INBOX_HEADER.index("status")
+_NOTI_INBOX_DELETE_BATCH = 500
+# values.append answers with the cells it wrote: "'Noti Inbox'!A7:M7". A tab name can hold
+# "!" itself (quoted), so the cells are matched at the end of the string.
+_UPDATED_RANGE_ROWS = re.compile(r"![A-Z]+([1-9]\d*)(?::[A-Z]+([1-9]\d*))?$")
+
+
+@contextmanager
+def _noti_inbox_locked():
+    """Hold _noti_inbox_lock for one inbox operation, waiting at most _NOTI_INBOX_LOCK_WAIT_SEC."""
+    if not _noti_inbox_lock.acquire(timeout=_NOTI_INBOX_LOCK_WAIT_SEC):
+        raise TimeoutError("another Noti Inbox write is still running")
+    try:
+        yield
+    finally:
+        _noti_inbox_lock.release()
+
+
+def _noti_inbox_cells(values: dict) -> list[str]:
+    """A notification as the 13 cells of its row. The status update builds the row it
+    looks for through this too, so it matches exactly what the append wrote."""
+    return [str(values.get(col) or "") for col in NOTI_INBOX_HEADER]
+
+
+def _existing_noti_inbox_tab():
+    """The Noti Inbox tab, or None when it does not exist; never creates it."""
+    try:
+        return _get_spreadsheet().worksheet(S.NOTI_INBOX)
+    except gspread.WorksheetNotFound:
+        return None
+
+
+def append_noti_inbox_row(values: dict) -> int | None:
+    """Append one raw notification to the Noti Inbox tab; returns its 1-based sheet row.
+
+    The text is untrusted, so it goes in with value_input_option="RAW": Sheets
+    keeps a body that starts with = + - or @ as literal text instead of
+    evaluating it as a formula. gspread's default is already RAW; it is spelled
+    out because this is the line that guarantee depends on.
+    A failure propagates on purpose: the caller answers 503 and the phone
+    retries, because nothing else holds a copy of the notification.
+    The row number is read from the API's answer and is only a hint for
+    update_noti_inbox_status, which checks it. None when the answer does not
+    say: the row is written by then, so that is never an error.
+    """
+    row = _noti_inbox_cells(values)
+    with _noti_inbox_locked():
+        response = _ensure_noti_inbox_tab().append_row(row, value_input_option="RAW")
+    return _appended_row_number(response)
+
+
+def _appended_row_number(response) -> int | None:
+    """The row values.append wrote, from its `updates.updatedRange`; None for any other answer."""
+    try:
+        updated_range = str(response["updates"]["updatedRange"])
+    except (KeyError, TypeError):
+        return None
+    match = _UPDATED_RANGE_ROWS.search(updated_range)
+    if not match:
+        return None
+    first, last = int(match.group(1)), int(match.group(2) or match.group(1))
+    # One row was appended: a range over several rows is not an answer to trust.
+    return first if first == last else None
+
+
+def _holds_notification(row: list, wanted: list[str]) -> bool:
+    """Whether a row read back carries these identity cells. Sheets omits trailing
+    empty cells and gspread may render an empty one as None."""
+    cells = ["" if cell is None else str(cell) for cell in row[:len(wanted)]]
+    return cells + [""] * (len(wanted) - len(cells)) == wanted
+
+
+def _find_noti_inbox_row(values: list[list], wanted: list[str]) -> int | None:
+    """The 1-based row holding these identity cells, or None.
+
+    Identical cells mean the same notification delivered twice in one second (a
+    retry). Of those, the last one still "captured" is the one waiting for its
+    status; the others already have theirs.
+    """
+    matches = [n for n, row in enumerate(values, start=1) if _holds_notification(row, wanted)]
+    status_col = _NOTI_INBOX_IDENTITY_COLS
+    captured = [n for n in matches
+                if len(values[n - 1]) > status_col and values[n - 1][status_col] == "captured"]
+    return (captured or matches or [None])[-1]
+
+
+def update_noti_inbox_status(row_number: int | None, written_values: dict, status: str,
+                             note: str = "") -> bool:
+    """Write status and note (L:M) on the row append_noti_inbox_row wrote; True when written.
+
+    `written_values` is the dict that was appended. `row_number` is only a hint:
+    retention and the row cap delete rows, and a delete shifts every row below
+    it, so the row is read back and must still hold this notification (A:K)
+    before anything is written. When it moved (or the hint is None) it is
+    looked up by those cells. A notification that cannot be found is left alone
+    (False): a status must never land on another notification's row.
+    Only L:M are written, RAW. A Sheets error propagates; the caller decides.
+    """
+    wanted = _noti_inbox_cells(written_values)[:_NOTI_INBOX_IDENTITY_COLS]
+    with _noti_inbox_locked():
+        ws = _existing_noti_inbox_tab()
+        if ws is None:
+            return False
+        target = None
+        # Inside the grid only: Sheets rejects a read past its last row, which is
+        # where the hint points once a delete has shrunk the tab.
+        if row_number is not None and 1 <= row_number <= ws.row_count:
+            if _holds_notification(ws.row_values(row_number), wanted):
+                target = row_number
+        if target is None:
+            target = _find_noti_inbox_row(ws.get_all_values(), wanted)
+        if target is None:
+            print(f"[noti-inbox] row {row_number} not found: status {status!r} not written")
+            return False
+        # Positional (range, values) like append_transaction: the order gspread 6 still
+        # accepts and the test fake understands.
+        ws.update(f"L{target}:M{target}", [[str(status or ""), str(note or "")]],
+                  value_input_option="RAW")
+    if target != row_number:
+        print(f"[noti-inbox] row {row_number} found at {target}")
+    return True
+
+
+def _received_before(value, cutoff: datetime) -> bool:
+    """Whether a received_at cell is an ISO timestamp earlier than `cutoff`.
+
+    A cell that does not parse is never "old": deleting what cannot be dated
+    would be a guess. A naive timestamp is Vietnam time, like the rest of the sheet.
+    """
+    try:
+        received = datetime.fromisoformat(str(value).strip())
+    except ValueError:
+        return False
+    if received.tzinfo is None:
+        received = pytz.timezone(TIMEZONE).localize(received)
+    return received < cutoff
+
+
+def _delete_rows_bottom_up(ws, row_numbers: list[int], batch_size: int) -> None:
+    """Delete these 1-based rows: contiguous runs, at most `batch_size` per call, bottom block first.
+
+    A delete shifts only the rows below it, which are already gone by then, so
+    every row number still waiting to be deleted stays valid.
+    """
+    blocks: list[list[int]] = []
+    for n in sorted(set(row_numbers)):
+        if blocks and n == blocks[-1][1] + 1 and blocks[-1][1] - blocks[-1][0] + 1 < batch_size:
+            blocks[-1][1] = n
+        else:
+            blocks.append([n, n])
+    for start, end in reversed(blocks):
+        ws.delete_rows(start, end)
+
+
+def delete_noti_inbox_rows_older_than(cutoff: datetime,
+                                      batch_size: int = _NOTI_INBOX_DELETE_BATCH) -> int:
+    """Retention: delete the inbox rows received before `cutoff`; returns how many.
+
+    Reads column A (received_at) only. A row whose received_at is not an ISO
+    timestamp is kept, and row 1 (the header) is never deleted. Logs the count
+    only. A missing tab is 0 and is not created.
+    """
+    if cutoff.tzinfo is None:
+        cutoff = pytz.timezone(TIMEZONE).localize(cutoff)
+    with _noti_inbox_locked():
+        ws = _existing_noti_inbox_tab()
+        if ws is None:
+            return 0
+        stale = [n for n, value in enumerate(ws.col_values(1), start=1)
+                 if n > 1 and _received_before(value, cutoff)]
+        # Sheets refuses to delete every non-frozen row, and the owner may have frozen
+        # the header. When every row below it is stale, the newest stays until the next
+        # run, by which time a newer notification sits under it.
+        if stale and len(stale) >= ws.row_count - 1:
+            stale.pop()
+        _delete_rows_bottom_up(ws, stale, batch_size)
+    print(f"[noti-inbox] retention deleted {len(stale)} rows")
+    return len(stale)
+
+
+def trim_noti_inbox_to_cap(max_rows: int) -> int:
+    """Row cap: over `max_rows` data rows, delete the oldest down to 90 percent of it.
+
+    Returns how many rows were deleted, 0 when not over the cap. Oldest means
+    first after the header, since rows are appended in arrival order. Trimming
+    below the cap means the next captures do not each trigger another trim.
+    A missing tab is 0 and is not created.
+    """
+    with _noti_inbox_locked():
+        ws = _existing_noti_inbox_tab()
+        if ws is None:
+            return 0
+        data_rows = len(ws.col_values(1)) - 1
+        if data_rows <= max_rows:
+            return 0
+        excess = data_rows - max(0, max_rows * 9 // 10)
+        _delete_rows_bottom_up(ws, list(range(2, 2 + excess)), _NOTI_INBOX_DELETE_BATCH)
+    print(f"[noti-inbox] row cap: deleted {excess} oldest rows")
+    return excess
+
+
+def read_noti_inbox() -> list[dict]:
+    """Every Noti Inbox row as {header: value}, plus "_row" (its 1-based sheet row).
+
+    Keyed by the sheet's own header row, so a column added later does not shift
+    what the offline tools read. A READ: when the tab does not exist yet this
+    returns [] and creates nothing (the export tool's --dry-run must write nothing).
+    """
+    try:
+        values = _get_spreadsheet().worksheet(S.NOTI_INBOX).get_all_values()
+    except gspread.WorksheetNotFound:
+        return []
+    if not values:
+        return []
+    # Creating the tab is two calls (add the sheet, write the header). If the second failed, the
+    # next capture was appended to row 1: then there is no header row, and every row is data.
+    has_header = values[0][:1] == NOTI_INBOX_HEADER[:1]
+    header = values[0] if has_header else NOTI_INBOX_HEADER
+    first_data_row = 2 if has_header else 1
+    return [
+        {**dict(zip(header, row)), "_row": number}
+        for number, row in enumerate(values[1:] if has_header else values, start=first_data_row)
+    ]
+
+
 def find_recent_duplicate(amount: float, tx_type: str, tx_date: str, currency: str = "VND",
                           *, source: str = "") -> bool:
-    """Whether this looks like the SAME real transaction already seen on ANOTHER source.
+    """Whether this looks like the SAME real transaction already recorded from ANOTHER source family.
 
-    A bank transfer can reach the bot twice — once from SePay, once from the
-    bank's notification email — and those two deliveries carry unrelated
-    identities, so only a fuzzy amount/type/time comparison can pair them.
+    A bank transfer can reach the bot two or three times — from SePay, from the
+    bank's notification email, from the phone's push notification — and those
+    deliveries carry unrelated identities, so only a fuzzy amount/type/time
+    comparison can pair them. Families come from `source_family`.
 
     What this must never do is block two events from the *same* source. Two
     coffees of the same price, on the same card, in the same minute are two
@@ -800,6 +1069,18 @@ def find_recent_duplicate(amount: float, tx_type: str, tx_date: str, currency: s
     the same fail-open bias the exception handler below already takes.
 
     Currency is compared so HKD 300 and VND 300 do not pair.
+
+    How far back: an email and its SePay copy land minutes apart, so that pair
+    is looked for in the last DEDUP_LOOKBACK_ROWS rows, as it always was, with
+    noti rows left out of the count. Before noti existed those were simply the
+    last 50 rows; counting noti rows would let a burst of notifications (real,
+    or forged with a leaked NOTI_SECRET) push a SePay row out of its email
+    copy's reach and record that transaction twice. A phone notification can
+    come days late (an offline phone: its window is a week, and there is none
+    once INGESTION_START_AT is set) or be re-run by noti_reprocess long after
+    its email or SePay copy was recorded, so a pair with the noti family on
+    either side is looked for in every row. What pairs them is the 180 s window
+    on the transaction date; recency only saved work.
     """
     try:
         rows = _get_tx_rows()
@@ -812,11 +1093,30 @@ def find_recent_duplicate(amount: float, tx_type: str, tx_date: str, currency: s
 
         norm_type = _normalize_type(tx_type)
         new_cur = (currency or "VND").upper().strip() or "VND"
-        new_source = (source or "").strip().lower()
-        if new_source.startswith("email"):
-            new_source = "email"
+        new_source = source_family(source)
+        non_noti_seen = 0    # rows that are not noti rows, this one included
 
-        for row in rows[-DEDUP_LOOKBACK_ROWS:]:
+        # Newest first, so the recent rows are checked before any older one.
+        for index in range(len(rows) - 1, -1, -1):
+            row = rows[index]
+            row_source = row_source_family(row)
+            # Counted before any row is skipped: the old window counted every
+            # row (same family, no family, cancelled), only noti rows are new.
+            if row_source != "noti":
+                non_noti_seen += 1
+            # Same source → distinct events are distinct transactions.
+            # An unknown source on EITHER side is not evidence of anything,
+            # and this function only ever removes money, so it fails open.
+            # Rows with no source are routine — append_transfer and both
+            # cc-payment writers never set one — and pairing against them
+            # swallowed real spends that merely happened to match.
+            if not new_source or not row_source or row_source == new_source:
+                continue
+            # Email vs SePay keeps the reach it had before noti existed: the
+            # last DEDUP_LOOKBACK_ROWS rows that are not noti rows. A pair with
+            # noti on one side is looked for in every row.
+            if "noti" not in (new_source, row_source) and non_noti_seen > DEDUP_LOOKBACK_ROWS:
+                continue
             # A cancelled row is not a claim on this event. Cancelling is
             # exactly when a merchant re-charges, so pairing against it would
             # silently swallow the real second charge.
@@ -824,33 +1124,20 @@ def find_recent_duplicate(amount: float, tx_type: str, tx_date: str, currency: s
                 continue
             try:
                 # B=row[1]: Ngày GD | G=row[6]: Loại | H=row[7]: Số tiền | P=row[15]: Currency
-                row_dt     = _parse_dt(str(row[1]))
-                row_type   = _normalize_type(str(row[6]))
-                row_amount = _parse_amount(row[7])
-                row_cur    = row_currency(row)
-                row_source = row_source_family(row)
-
+                # The cheap cells first: on a scan of every row only a row that
+                # could pair has its date parsed.
+                if (_normalize_type(str(row[6])) != norm_type
+                        or row_currency(row) != new_cur
+                        or abs(_parse_amount(row[7]) - amount) >= 1):
+                    continue
+                row_dt = _parse_dt(str(row[1]))
                 if row_dt is None:
                     continue
-
-                # Same source → distinct events are distinct transactions.
-                # An unknown source on EITHER side is not evidence of anything,
-                # and this function only ever removes money, so it fails open.
-                # Rows with no source are routine — append_transfer and both
-                # cc-payment writers never set one — and pairing against them
-                # swallowed real spends that merely happened to match.
-                if not new_source or not row_source or row_source == new_source:
-                    continue
-
-                if (
-                    abs(row_amount - amount) < 1
-                    and row_type == norm_type
-                    and row_cur == new_cur
-                    and abs((new_dt - row_dt).total_seconds()) < DEDUP_WINDOW_SEC
-                ):
+                diff = abs((new_dt - row_dt).total_seconds())
+                if diff < DEDUP_WINDOW_SEC:
                     print(f"[dedup] cross-source duplicate: {new_cur} "
-                          f"type={tx_type} source={new_source or '?'} vs {row_source or '?'} "
-                          f"diff={abs((new_dt - row_dt).total_seconds()):.0f}s")
+                          f"type={tx_type} source={new_source} vs {row_source} "
+                          f"row={index + 2} diff={diff:.0f}s")
                     return True
             except (ValueError, IndexError):
                 continue

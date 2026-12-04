@@ -2,6 +2,187 @@
 
 All notable changes to MyMoneyWent will be documented in this file.
 
+## Noti ingestion, phase 1: notifications become transactions (unreleased)
+
+A bank-app push notification sent to `POST /webhook/notification` is now
+**recorded as a transaction**, through the same pipeline as email and SePay:
+the same ledger and account resolution, the same Telegram and Zalo messages.
+Phase 0 only stored it. Techcombank (`tcb`) is read from real samples. **Cake
+stays on email**: there are no Cake samples, so its notification parser is a
+stub that reads nothing (a Cake push that carries an amount ends as
+`parse_failed`, so point no Shortcut at Cake yet). `NOTI_MODE` now defaults to
+`process`; `capture` still gives exactly the Phase 0 behaviour, so a deploy can
+be held off by setting `NOTI_MODE=capture` on Railway before merging.
+
+What a notification does: the request is authenticated, validated and
+OTP-screened as before; its row is written to `Noti Inbox` BEFORE anything is
+parsed (the phone cannot re-read an old notification, so that row is the only
+copy), with every run of 8 or more digits cut to its last 4 in every stored field but
+`platform`, not only the title, subtitle and body (a Techcombank push prints the
+whole account number, and a macro that maps the text to the wrong key puts it in
+any of them); then it is
+parsed and recorded, and the row's `status` ends as `recorded`, `duplicate`,
+`excluded`, `cancellation`, `skipped_non_tx`, `parse_failed` or `error`, with a
+`note` that holds a reason or an exception class name and never text. A Sheets
+failure answers 503 and the phone retries; the processed-refs ledger makes the
+retry record nothing twice. A notification that mentions an OTP is still
+dropped unread, but it now leaves a metadata-only row (time, bank, app: never
+text; status `dropped_otp`, note `tx_shaped` when the dropped text also carried
+an amount), because the payer writes the memo and a memo that says "OTP" must
+not make a real transaction vanish. In process mode the endpoint answers
+`200 {"ok": true, "status": "accepted"}` for every outcome that is not an error:
+the real status is only in the inbox row and the log, so a token holder cannot
+probe which transactions exist (capture mode still answers `captured`, a dropped
+OTP `dropped_otp`). In process mode the token as a whole is held to 6 stored notifications a
+minute (capture mode keeps 10), and a notification that can reach the pipeline
+(transaction-shaped or parsed) also spends a second ceiling of 3 a minute: over
+either, 429 with `Retry-After: 60` and nothing stored, because a new transaction
+costs about 9 reads and 6 writes against a capture's 1 and 1 on the Sheets quota
+the money path shares. At most 100 notifications a Vietnam day can reach the
+pipeline (429 with `Retry-After: 3600` beyond that), so a leaked token cannot
+push thousands of forged debits a day through the minute ceilings. Promos and
+other non-transaction pushes only spend the 6 a minute of the token and the 5 of
+a device.
+
+Dedup: `noti` is a third source family beside `email` and `sepay`. The
+cross-source check (same amount, direction and currency inside the unchanged
+180 s window) pairs rows of different families, so a notification and its email
+or SePay copy leave ONE row and ONE `cross_source_duplicate` line in
+`Excluded Events`, in either arrival order, while two notifications of one
+family never cancel each other (two coffees of the same price are two
+transactions). A notification the phone sends late is still recorded
+(`NOTI_TX_MAX_AGE_MINUTES`, default the email window of 7 days). The account
+resolver tries `noti_<bank>:<id>` and then `email_<bank>:<id>`, so an account
+onboarded through email matches without a second onboarding; the key written to
+the row stays in the `noti_` form, or a later email copy of the same
+transaction would not be seen as a duplicate.
+
+Safety properties: the Techcombank parser FAILS CLOSED. It reads fixed places
+only (a signed amount in the title, the `Account:` line, the `Balance:` line)
+and never searches the memo, which whoever sends the money writes; anything
+else is "transaction-shaped but unparsed": an owner alert, and the row stays in
+`Noti Inbox`, never a guess. A reference never depends on the server clock, so a
+retry from one device and a reprocess of the stored, masked row reach the same
+reference (an outgoing push's bank reference is
+wrapped as `tcb:<ref6>:<digest>`, so a repeating 6-digit number cannot make a real
+payment look like a duplicate). Two devices forwarding the same push are NOT
+recognised as one: each device's own `posted_at` is part of the key of an incoming
+push (an iPhone's to the minute, an Android's to the millisecond), so an incoming
+transaction forwarded by two devices can be recorded twice. Forward each account
+from ONE device. `posted_at` is read as ISO 8601 or as the locale form an
+iPhone Shortcut really sends (`Dec 4, 2026 at 5:26 PM`, no time zone, read as
+Vietnam time), and a time more than 10 minutes after the server received the push
+is not believed. It is also REQUIRED in process mode: a Techcombank push carries
+no time in its text, so a blank `posted_at`, or one that does not hold both a date and a clock time (8 or
+more digits once masked and an `hh:mm`), makes the push `parse_failed` with an
+alert; otherwise two identical pushes a week or a day apart would share one key
+and the second would vanish without a trace. An amount above one thousand billion
+dong is refused the same way (a forged push must not book an expense that swamps
+the month). A reprocess does not rewrite a status that would not change, and waits
+3 s after one that did. A `posted_at` the server cannot read but that still shows a date
+and a time (a Vietnamese-locale string, say) is still recorded, dated by the
+server clock, with the status note `date_from_received_at`. At most 30 outgoing
+notifications a day that resolve to a credit account are recorded (a card's
+cashback is rebuilt over its whole cycle with every expense, which a forged push
+could drive up): the 31st ends `parse_failed` with the note `credit_daily_cap`,
+alerted, and a reprocess the next day records it. The inbox no longer grows without bound: rows older than
+`NOTI_INBOX_RETENTION_DAYS` (30) are deleted daily, and `NOTI_INBOX_MAX_ROWS`
+(20000) trims the oldest rows first, because the workbook's cell limit is
+shared with the transactions tab. The owner is alerted (Telegram, and Zalo when
+enabled; a bank label that is only ever a known bank (`tcb`, `cake`), else `?`, a
+row number or a count, never text; each rate limited)
+when a transaction-shaped notification cannot be recorded, when a dropped OTP
+also looked like a transaction, and when the inbox is trimmed.
+
+New settings: `NOTI_TX_MAX_AGE_MINUTES`, `NOTI_INBOX_RETENTION_DAYS`,
+`NOTI_INBOX_MAX_ROWS`. New endpoints: `POST /trigger/noti-inbox-maintenance`
+(`CRON_SECRET`), scheduled daily at 19:30 UTC (02:30 ICT) in
+`.github/workflows/cron.yml` and also run by `/trigger/daily-recap`; and
+`POST /trigger/noti-reprocess` (`CRON_SECRET`, owner-run: see the tools below).
+
+Tools for the owner, all dry-run first and all printing counts only, never
+notification text: `scripts/noti_reprocess.py` asks the bot to re-run rows after a
+parser fix or an outage (`--dry-run`, `--since`, `--include-capture`,
+`--include-unmarked`; it never records a row twice). The re-run happens INSIDE the
+bot, through `POST /trigger/noti-reprocess` (a dry run unless `dry_run=0`, one run
+at a time), never in a second process: the pipeline's write ordering is per
+process, so a laptop running it next to the live bot could put two writes on one
+row and lose a transaction. With no flag it runs only `parse_failed` rows, `error`
+rows and `captured` rows with the note `processing` (a new row starts like that and
+keeps it only when its run was cut off before the status update), more than 10
+minutes old. Two kinds of `captured` row are counted and left alone: rows stored in
+capture mode (note `capture_mode`; `--include-capture` runs them) and the Phase 0
+samples, real bank notifications of the capture week that carry an empty note and
+may already exist as transactions through their email or SePay copy
+(`--include-unmarked` runs them, deliberately, after a dry run: the dry run says how
+many rows of each kind exist). A real run is refused (409 `capture_mode`) while
+`NOTI_MODE` is not `process`, so the `capture` switch really stops every way a
+notification becomes a transaction; a dry run is still answered. Each call starts
+strictly after a `(received_at, sheet row)` cursor that the previous answer gave
+(`next_since`, `next_after_row`), so a client loop visits every row once however
+many of them share a second; a row that is still `parse_failed` is picked up again
+by a LATER run. A recovered transaction costs about a dozen Sheets calls of a quota
+the live bot shares, so the bot waits 20 s after each row that reached the pipeline
+(3 a minute, the webhook's own ceiling; 3 s after a row whose status was rewritten, 1 s after one that
+needed no write) and stops a call
+after about 2 minutes (`stopped_by_time`), after which the client carries on from
+the cursor. A reprocessed row is judged as it arrived: its age is measured from its
+stored `received_at`, not from now, so anything still in `Noti Inbox` (up to
+`NOTI_INBOX_RETENTION_DAYS` = 30 days) can be recovered instead of ending
+`excluded` / `older_than_max_age` after 7 days; `INGESTION_START_AT` still applies.
+The client waits 900 s for a call by default and, when that runs out, says the bot
+may still be finishing the batch rather than implying nothing ran.
+`scripts/noti_mask_inbox.py` masks the account numbers that rows stored before this
+phase still hold, in every text column (C to K, the rule the server applies to a
+new row; a dry run unless `--apply`, with a re-read check before each write), and
+`scripts/noti_reconcile.py` is the shadow-week report: per bank and day, matched /
+email-only (a notification missed) / notification-only / both-recorded (a
+duplicate that slipped through) / declined-unpaired (a copy the bot declined as a
+duplicate with no recorded copy beside it: the second of two same-amount
+purchases whose push was missed leaves its email declined and nowhere else; it
+counts against the gate, and stays visible under `--bank`), plus a hand-check count
+of possible duplicate notification pairs (two recorded notification rows that could
+be one push seen twice), the OTP-dropped counts, and a `GATE` line. `scripts/export_noti_fixtures.py` and
+`scripts/noti_timing_report.py` now read the iPhone's locale-format `posted_at`
+(the exporter used to drop those rows), `scripts/noti_anonymise.py` keeps the
+last 4 digits (the owner's two Techcombank accounts share their last 3) and
+masks capitalised names, and `scripts/sim_webhook.py noti-ios --fixture`
+replays a fixture. The owner guides in `docs/noti/` (Vietnamese) carry the
+shadow-week checklist and the rollback.
+
+## Noti ingestion, phase 0: capture only (unreleased)
+
+Bank-app push notifications forwarded from a phone become a third intake next
+to SePay and email. This first phase only **captures** them.
+
+`POST /webhook/notification` authenticates with `Authorization: Bearer
+<NOTI_SECRET>` (503 `noti_disabled` while the variable is unset or shorter than
+32 characters, so deploying this before setting it is safe), refuses bodies over
+16 KB before parsing and a JSON key that appears twice (a raw newline or tab
+inside a string is fine: a macro that pastes the text unescaped sends one),
+validates and truncates the payload, drops anything that mentions an OTP without storing it, and
+appends one raw row to a new `Noti Inbox` tab before it answers. The cell is
+written as RAW so a notification that starts with `=` cannot become a formula;
+logs carry sizes and ids, never text.
+
+Every capture costs one Sheets read and one write on the quota the money path
+shares, so the endpoint is held to a small slice of it: 5 requests a minute per
+device (`NOTI_RATE_LIMIT_PER_MIN`) and a fixed 10 a minute for the whole token,
+and the sheet write runs off the event loop so a quota backoff cannot freeze
+SePay, email or Telegram. Every request that carries the right token, rejected
+or not, also counts against an outer 60 a minute and is answered 429 before its
+body is read, so a leaked token cannot spend the event loop's CPU on 16 KB
+bodies. Nothing is parsed and nothing reaches
+`handlers/sepay.py`, so SePay and email behave exactly as before.
+
+Tools for the capture week: `scripts/sim_webhook.py noti-android|noti-ios`,
+`scripts/export_noti_fixtures.py` (anonymised test fixtures, never overwrites)
+and `scripts/noti_timing_report.py` (notification-vs-email arrival gap per
+bank, the figure that decides whether the 180 s dedup window is enough).
+Owner guides are in `docs/noti/` (Vietnamese). New settings: `NOTI_SECRET`,
+`NOTI_MODE`, `NOTI_MAX_BODY_CHARS`, `NOTI_RATE_LIMIT_PER_MIN`.
+
+
 ## Unreleased
 
 ### Added

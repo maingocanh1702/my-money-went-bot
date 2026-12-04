@@ -25,6 +25,10 @@
 # The handler itself checks whether today is actually the last day
 0 14 28-31 * * curl -s -X POST -H "Authorization: Bearer <CRON_SECRET>" "http://127.0.0.1:8000/trigger/monthly-report"
 
+# Every day at 2:30 AM ICT (19:30 UTC the day before) — delete Noti Inbox rows older than
+# NOTI_INBOX_RETENTION_DAYS so raw notification text does not pile up in the sheet.
+30 19 * * * curl -s -X POST -H "Authorization: Bearer <CRON_SECRET>" "http://127.0.0.1:8000/trigger/noti-inbox-maintenance"
+
 # (OPTIONAL — currently NOT scheduled anywhere) Daily recap at 11:00 PM ICT
 # (16:00 UTC). The endpoint exists and self-skips khi Daily Spending không có
 # daily cap. Uncomment here (VPS) hoặc thêm schedule tương ứng vào

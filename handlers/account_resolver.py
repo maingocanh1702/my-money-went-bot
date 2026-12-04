@@ -10,7 +10,17 @@ Three statuses (plan §4.2):
 
 `source_key` format: f"{source}:{identifier_normalized}"
    - source ∈ {"sepay"} plus one "email_<bank>" per parser in email_parser.py
+     and one "noti_<bank>" per parser in noti_parser.py (phone notifications)
    - identifier_normalized: lowercased, whitespace stripped.
+
+A "noti_<bank>" payload also matches an account onboarded from that bank's
+email: "noti_<bank>:<id>" is tried first, then "email_<bank>:<id>", so an
+account set up through email needs no second onboarding. The result's
+source_key is still the noti form, whichever key matched: it is written to
+column U of the Transactions row, and column U is how the cross-source dedup
+tells which family a row came from. An email-form key there would make the
+row look like email, and the bank's own email of the same transaction would
+then be recorded a second time. (Email does not try the noti form; deferred.)
 
 We deliberately do NOT auto-resolve "default" identifiers (e.g. Cake's
 single-account assumption) here — the resolver returns no_identifier and
@@ -65,12 +75,12 @@ def _extract_identifier(source: str, payload: dict) -> str | None:
                 return str(v).strip()
         return None
 
-    if source.startswith("email_"):
-        # Every email parser puts whatever identifies the account into
-        # _account_hint: a masked number when the mail carries one, or a
-        # constant (Cake's "cake_main" / "cake_cc") when it does not. A new
-        # bank parser therefore needs no change here — the user onboards its
-        # source_key once and every later mail matches.
+    if source.startswith(("email_", "noti_")):
+        # Every email and notification parser puts whatever identifies the
+        # account into _account_hint: a masked number when the text carries
+        # one, or a constant (Cake's "cake_main" / "cake_cc") when it does not.
+        # A new bank parser therefore needs no change here — the user onboards
+        # its source_key once and every later message matches.
         v = payload.get("_account_hint")
         return str(v).strip() if v else None
 
@@ -78,11 +88,11 @@ def _extract_identifier(source: str, payload: dict) -> str | None:
 
 
 def _detect_source(payload: dict) -> str:
-    """Determine which extractor to use. Email parsers stamp `_source`;
-    SePay payloads don't, so `_source` absent → sepay.
+    """Determine which extractor to use. Email and notification parsers stamp
+    `_source`; SePay payloads don't, so `_source` absent → sepay.
     """
     src = payload.get("_source") or ""
-    if src.startswith("email_"):
+    if src.startswith(("email_", "noti_")):
         return src
     return "sepay"
 
@@ -98,14 +108,19 @@ def resolve_account(payload: dict, source: str | None = None) -> ResolveResult:
         return ResolveResult(status="no_identifier")
 
     source_key = _build_source_key(src, identifier)
-    acc = sh.find_account_by_source_key(source_key)
-    if acc:
-        return ResolveResult(
-            status="matched",
-            account_id=acc["id"],
-            identifier=identifier,
-            source_key=source_key,
-        )
+    lookup_keys = [source_key]
+    if src.startswith("noti_"):
+        lookup_keys.append(_build_source_key("email_" + src[len("noti_"):], identifier))
+    for key in lookup_keys:
+        acc = sh.find_account_by_source_key(key)
+        if acc:
+            # source_key, not key: column U must keep the noti family (module docstring).
+            return ResolveResult(
+                status="matched",
+                account_id=acc["id"],
+                identifier=identifier,
+                source_key=source_key,
+            )
     return ResolveResult(
         status="new_identifier",
         identifier=identifier,
