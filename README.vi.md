@@ -598,14 +598,53 @@ Chi tiết đầy đủ kèm troubleshooting: [Zalo setup](docs/ZALO_BOT_SETUP.m
 
 ---
 
-### Bước 8 — Đọc noti app ngân hàng trên điện thoại (tùy chọn)
+### Bước 8 — Đọc noti app ngân hàng trên điện thoại (tùy chọn, miễn phí)
 
-Với ngân hàng SePay chưa hỗ trợ, hoặc muốn ghi nhanh hơn, điện thoại có thể chuyển noti của app ngân hàng lên bot.
+Với ngân hàng SePay chưa hỗ trợ, hoặc để khỏi trả phí SePay, iPhone của bạn có thể chuyển noti của chính app ngân hàng lên bot. Bạn tự dựng Shortcut trên điện thoại. Không có link để nhập sẵn, vì Shortcut được chia sẻ sẽ mang theo secret của bạn (xem cảnh báo bên dưới).
 
-1. Tạo `NOTI_SECRET` (`openssl rand -hex 32`, tối thiểu 32 ký tự) và đặt trên Railway. Mấy ngày đầu đặt `NOTI_MODE=capture` nếu chỉ muốn xem noti đến thế nào.
-2. iPhone (iOS 27): làm Shortcut theo [`docs/noti/capture-ios27-shortcut.md`](docs/noti/capture-ios27-shortcut.md) — automation "When I receive a notification from <app ngân hàng>" gửi POST noti tới `https://<domain-của-bạn>/webhook/notification` với header `Authorization: Bearer <NOTI_SECRET>`. Android: [`docs/noti/capture-android-macrodroid.md`](docs/noti/capture-android-macrodroid.md).
-3. Chuyển thử một khoản nhỏ. Tab `Noti Inbox` có dòng mới; ở chế độ `process` giao dịch được ghi và bot báo bạn như bình thường.
-4. Chạy `scripts/noti_reconcile.py --bank <bank>` vài ngày để chắc không sót, không trùng.
+**Cần có:** bot đã deploy, iPhone iOS 27 trở lên, đã bật thông báo cho app ngân hàng, và điện thoại đang bật, có mạng. Android: [`docs/noti/capture-android-macrodroid.md`](docs/noti/capture-android-macrodroid.md).
+
+**A. Trên server**
+
+1. Tạo secret: `openssl rand -hex 32`. Tối thiểu 32 ký tự, ngắn hơn thì endpoint trả `503 noti_disabled`.
+2. Đặt trên Railway với tên `NOTI_SECRET`. Mấy ngày đầu đặt thêm `NOTI_MODE=capture`: noti được lưu vào tab `Noti Inbox` và chưa ghi giao dịch nào. Khi thấy noti đến đúng thì bỏ biến này (hoặc đặt `NOTI_MODE=process`).
+3. Kiểm tra endpoint bằng một noti không có số tiền. Kết quả đúng là `200`:
+
+   ```bash
+   curl -i -X POST "https://<domain-của-bạn>/webhook/notification" \
+     -H "Authorization: Bearer $NOTI_SECRET" \
+     -H "Content-Type: application/json" \
+     -d '{"platform":"ios","bank_hint":"tcb","title":"Thử nghiệm","body":"Thử nghiệm kết nối","device_id":"curl-test"}'
+   ```
+
+   Đừng thử bằng số tiền tự bịa: ở chế độ `process`, noti đúng khuôn Techcombank sẽ thành giao dịch thật.
+
+**B. Trên iPhone** (tên menu có thể khác chút giữa các bản iOS 27)
+
+1. **Phím tắt (Shortcuts) → Tự động hoá → +**, chọn trigger **Thông báo (Notification)** ("khi tôi nhận được thông báo từ một app") và chỉ chọn **app ngân hàng của bạn**. Để trống bộ lọc tiêu đề/nội dung: server đã lọc rồi. Chọn **chạy ngay**, không chọn "hỏi trước khi chạy".
+2. Thêm action **Định dạng ngày (Format Date)**. Đầu vào: ngày giờ của noti. Kiểu: **ISO 8601, có cả giờ** (ví dụ `2026-12-04T17:26:09+07:00`). Đừng bỏ bước này: noti thiếu `posted_at` hoặc chỉ có ngày thì không ghi được giao dịch.
+3. Thêm **Từ điển (Dictionary)** với các giá trị kiểu văn bản:
+
+   | Khoá | Giá trị |
+   |---|---|
+   | `platform` | `ios` |
+   | `bank_hint` | `tcb` cho Techcombank (gõ cố định) |
+   | `title` | tiêu đề của noti |
+   | `subtitle` | phụ đề của noti (bỏ qua nếu không có) |
+   | `body` | nội dung của noti |
+   | `posted_at` | kết quả của **Định dạng ngày** |
+   | `device_id` | tên tuỳ ý, ví dụ `iphone-1` |
+   | `client_version` | văn bản tuỳ ý, ví dụ `shortcut-1` |
+
+4. Thêm **Lấy nội dung của URL (Get Contents of URL)**: URL `https://<domain-của-bạn>/webhook/notification`, phương thức `POST`, header `Authorization` = `Bearer <NOTI_SECRET>`, nội dung yêu cầu là **JSON** lấy từ từ điển.
+5. Nên làm: trước action đó, thêm một **Nếu (If)** để dừng Shortcut khi tiêu đề hoặc nội dung chứa `OTP`, `mã xác thực` hoặc `mật khẩu`. Server vẫn bỏ noti OTP, nhưng cách này giữ chúng không rời khỏi điện thoại.
+6. Lần chạy đầu iOS sẽ hỏi Shortcut có được kết nối tới domain của bạn không. Chọn **Luôn cho phép**, nếu không các lần sau sẽ chạy mà không gửi được.
+
+**C. Chạy thử.** Chuyển thử một khoản nhỏ. Vài giây sau tab `Noti Inbox` có dòng mới với `platform = ios`; cột `status` là `recorded` ở chế độ `process` (`captured` ở chế độ `capture`), và bot nhắn bạn như bình thường. Không thấy dòng? Chạy tay action **Lấy nội dung của URL** và đọc phản hồi: `401` là sai token, `503 noti_disabled` là chưa đặt secret hoặc secret quá ngắn, `422` là thiếu một trường (log Railway ghi tên trường). Chi tiết hơn ở [`docs/noti/README.md`](docs/noti/README.md).
+
+> ⚠️ **Đừng chia sẻ Shortcut của bạn, và đừng đăng ảnh chụp nó.** URL server và `NOTI_SECRET` nằm ngay trong Shortcut. Ai có secret là gửi được giao dịch giả vào Sheet của bạn. Muốn chỉ người khác, hãy chia sẻ các bước này, hoặc một bản sao đặt `YOUR_SECRET` làm chỗ giữ chỗ. Nếu từng chia sẻ Shortcut có secret thật, đổi `NOTI_SECRET` trên Railway rồi cập nhật lại điện thoại.
+
+**Giới hạn cần biết:** điện thoại phải bật và có mạng; noti bị vuốt đi trước khi Shortcut chạy thì bot không thấy; Shortcut không có hàng đợi gửi lại; và mỗi tài khoản ngân hàng chỉ nên chuyển tiếp từ **một** thiết bị, nếu không một giao dịch có thể bị ghi hai lần. Sau vài ngày, chạy `scripts/noti_reconcile.py --bank <bank>` để chắc không sót, không trùng.
 
 ## Commands
 
