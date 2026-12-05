@@ -6,11 +6,11 @@
 
 [🇬🇧 English](README.md)
 
-![My Money Went Bot — automatic transaction tracking for Vietnamese bank accounts and cards, credit and debit, written to a Google Sheet you own and categorized from Telegram or Zalo; new: a free iOS Shortcut forwards bank-app notifications, no SePay fee](docs/screenshots/banner.png)
+![My Money Went Bot — automatic transaction tracking for any bank account and card, credit and debit, written to a Google Sheet you own and categorized from Telegram or Zalo; new: a free iOS Shortcut forwards bank-app notifications, no SePay fee](docs/screenshots/banner.png)
 
-**Tự động theo dõi giao dịch thẻ — tín dụng lẫn ghi nợ — và tài khoản ngân hàng Việt Nam.** Mỗi giao dịch tự vào Google Sheet của bạn và được phân loại ngay trong **Telegram** — hoặc **Zalo**, nếu đó là chỗ bạn ở. Không nhập tay, không đưa login ngân hàng, không lưu data ở bên thứ ba.
+**Tự động theo dõi giao dịch của mọi tài khoản ngân hàng và mọi loại thẻ — tín dụng lẫn ghi nợ.** Mỗi giao dịch tự vào Google Sheet của bạn và được phân loại ngay trong **Telegram** — hoặc **Zalo**, nếu đó là chỗ bạn ở. Không nhập tay, không đưa login ngân hàng, không lưu data ở bên thứ ba.
 
-📱 **Mới — không cần trả phí SePay.** Trên iPhone iOS 27, một Shortcut miễn phí chuyển thẳng noti của app ngân hàng lên bot: không SePay, không ApiPay, không mất phí theo giao dịch. Đã hỗ trợ Techcombank, thêm ngân hàng khác chỉ cần một parser nhỏ. [Xem cách hoạt động →](#app-ngân-hàng-bất-kỳ--qua-noti-đẩy)
+📱 **Mới — không cần trả phí SePay.** Trên iPhone iOS 27, một Shortcut miễn phí chuyển thẳng noti của app ngân hàng lên bot: không SePay, không ApiPay, không mất phí theo giao dịch. Dành cho mọi ngân hàng, ở mọi quốc gia, miễn là app gửi noti đẩy: đã hỗ trợ Techcombank, thêm ngân hàng của bạn chỉ cần một parser nhỏ. Tài khoản ngân hàng Việt Nam vẫn có thể đi qua SePay. [Xem cách hoạt động →](#app-ngân-hàng-bất-kỳ--qua-noti-đẩy)
 
 > 🙏 **Credits:** xây dựng dựa trên các pattern từ [`maddyle8124/spend-less-bot`](https://github.com/maddyle8124/spend-less-bot). Cảm ơn Maddy rất nhiều — không có repo gốc này thì My Money Went cũng không có.
 
@@ -216,7 +216,7 @@ API của Zalo Bot chỉ gửi được text thuần, không hơn — không inl
 
 🌐 **Song ngữ** — `/lang` đổi toàn bộ bot giữa Tiếng Việt và English.
 
-🇻🇳 **Ngân hàng VN, VND-first** — hoạt động với bất kỳ bank nào SePay support, cộng bất kỳ ngân hàng nào bạn tự thêm parser email. Account ngoại tệ (HKD, USD, ...) được track riêng theo account, không lẫn vào tổng VND cũng như daily cap.
+🌍 **Mọi ngân hàng, VND-first** — hoạt động với bất kỳ bank nào SePay support, mọi app ngân hàng gửi noti đẩy, cộng bất kỳ ngân hàng nào bạn tự thêm parser email. Account ngoại tệ (HKD, USD, ...) được track riêng theo account, không lẫn vào tổng VND cũng như daily cap.
 
 ---
 

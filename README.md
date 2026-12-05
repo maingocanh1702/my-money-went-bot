@@ -5,11 +5,11 @@
 
 [🇻🇳 Tiếng Việt](README.vi.md)
 
-![My Money Went Bot — automatic transaction tracking for Vietnamese bank accounts and cards, credit and debit, written to a Google Sheet you own and categorized from Telegram or Zalo; new: a free iOS Shortcut forwards bank-app notifications, no SePay fee](docs/screenshots/banner.png)
+![My Money Went Bot — automatic transaction tracking for any bank account and card, credit and debit, written to a Google Sheet you own and categorized from Telegram or Zalo; new: a free iOS Shortcut forwards bank-app notifications, no SePay fee](docs/screenshots/banner.png)
 
-**Automatic transaction tracking for your Vietnamese bank accounts and your cards — credit and debit alike.** Every transaction lands in a Google Sheet you own and gets categorized from **Telegram** — or from **Zalo**, if that is where you live. No manual entry, no bank login, no third-party data store.
+**Automatic transaction tracking for any bank account and any card — credit and debit alike.** Every transaction lands in a Google Sheet you own and gets categorized from **Telegram** — or from **Zalo**, if that is where you live. No manual entry, no bank login, no third-party data store.
 
-📱 **New — no SePay subscription needed.** On an iPhone with iOS 27, a free Shortcut forwards your bank app's own push notifications straight to the bot: no SePay, no ApiPay, nothing to pay per transaction. Techcombank is supported today and adding another bank is one small parser. [How it works →](#any-bank-app--via-push-notifications)
+📱 **New — no SePay subscription needed.** On an iPhone with iOS 27, a free Shortcut forwards your bank app's own push notifications straight to the bot: no SePay, no ApiPay, nothing to pay per transaction. It is built for any bank, in any country, whose app sends push notifications: Techcombank is supported today and adding your bank is one small parser. Vietnamese bank accounts can also go through SePay. [How it works →](#any-bank-app--via-push-notifications)
 
 > 🙏 **Credits:** built on top of patterns from [`maddyle8124/spend-less-bot`](https://github.com/maddyle8124/spend-less-bot). Big thanks to Maddy — without that seed this wouldn't exist.
 
@@ -216,7 +216,7 @@ Zalo Bot's API sends plain text and nothing else — no inline keyboards, no mes
 
 🌐 **Bilingual UI** — `/lang` switches the whole bot between Vietnamese and English.
 
-🇻🇳 **Vietnamese banks, VND-first** — works with anything SePay supports plus any bank you add an email parser for. A foreign-currency account (HKD, USD, ...) is tracked per-account without polluting VND totals or the daily cap.
+🌍 **Any bank, VND-first** — works with anything SePay supports, any bank app that sends push notifications, plus any bank you add an email parser for. A foreign-currency account (HKD, USD, ...) is tracked per-account without polluting VND totals or the daily cap.
 
 ---
 
