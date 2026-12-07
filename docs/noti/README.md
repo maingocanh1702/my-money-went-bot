@@ -470,3 +470,5 @@ ngân hàng mới mà không ghi giao dịch thì đặt `NOTI_MODE=capture` tro
 Khi tuần chạy song song sạch (bảy ngày, `GATE: clean`): chạy `prompts/noti-ingestion/03-phase2-ios-shortcut.md`
 (Shortcut iPhone có link chia sẻ), rồi `prompts/noti-ingestion/04-phase3-android-app.md` (app Android). **Không chạy
 song song hai phase này**: cả hai cùng sửa luồng `/dienthoai` trên cùng một nhánh.
+
+- [Ghi log giao dịch Shortcut bị rớt](shortcut-failure-log.md): thêm 2 dòng log vào Shortcut để biết noti nào chưa tới server và gửi lại được.
