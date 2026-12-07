@@ -237,7 +237,7 @@ def test_report_excludes_transfer_and_cc_payment_from_spending(fake_ss):
     assert flows[("transfer", "VND")]["amount"] == 1_000_000
     assert flows[("cc_payment", "VND")]["amount"] == 700_000
     rendered = _render_account_lens(d)
-    assert "Chuyển khoản: 1.000.000đ (1 tx)" in rendered
+    assert "Chuyển tiền giữa các tài khoản: 1.000.000đ (1 tx)" in rendered
     assert "Trả CC: 700.000đ (2 tx)" in rendered
 
 

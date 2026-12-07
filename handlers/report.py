@@ -176,6 +176,10 @@ def _scan_period(period_code: str) -> dict:
         tx_count += 1
 
         if ledger_tx_type in ("transfer", "cc_payment"):
+            # A transfer recognised after the fact has two rows (out + in);
+            # count the move once, on its outgoing leg.
+            if ledger_tx_type == "transfer" and tx_type == "Tiền vào":
+                continue
             key = (ledger_tx_type, currency)
             f = internal_flows.setdefault(key, {"amount": 0.0, "count": 0})
             f["amount"] += amount
@@ -354,7 +358,7 @@ def _render_account_lens(data: dict) -> str:
         lines.append("━━━ 🔁 INTERNAL / PAYMENTS ━━━")
         lines.append("")
         for f in data["internal_flows"]:
-            label = "Chuyển khoản" if f["tx_type"] == "transfer" else "Trả CC"
+            label = sh.TRANSFER_LABEL if f["tx_type"] == "transfer" else "Trả CC"
             lines.append(
                 f"{label}: {sh.fmt_amount(f['amount'], f['currency'])}"
                 f" ({f['count']} tx)"

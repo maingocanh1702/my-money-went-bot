@@ -186,6 +186,14 @@ Owner guides are in `docs/noti/` (Vietnamese). New settings: `NOTI_SECRET`,
 ## Unreleased
 
 ### Added
+- **Transfers between your own accounts.** Outgoing transactions get a
+  "🔁 Chuyển tiền giữa các tài khoản" button in the category picker (Telegram
+  and Zalo). Choosing it flags the row as a transfer and pairs it with the
+  matching incoming row: same amount and currency, a different tracked account,
+  within 30 minutes, exactly one candidate. It works in either arrival order; an
+  incoming row only pairs with an outgoing row you already flagged, never the
+  reverse guess. Neither leg counts as spending or income, `/report` counts the
+  move once, and balances do not change. Telegram has an undo button.
 - `/cancel_tx [row]` — cancel a transaction that already happened. It gives the
   credit limit back, claws the cashback back, and recomputes the whole billing
   cycle, so a later transaction that was refused as `mcc_cap_full` can become

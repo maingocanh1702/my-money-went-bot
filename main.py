@@ -26,7 +26,7 @@ import sheets as sh
 import telegram_api as tg
 from handlers.sepay        import handle_sepay_webhook, handle_trusted_email_transaction, has_valid_sepay_secret
 from handlers.email_parser import is_transaction_shaped_bank_email, parse_email
-from handlers.transaction import handle_parent_selected, handle_sub_selected, handle_freetext_sub, handle_recategorize, handle_inline_new_cat_name, handle_learn_rule
+from handlers.transaction import handle_parent_selected, handle_sub_selected, handle_freetext_sub, handle_recategorize, handle_inline_new_cat_name, handle_learn_rule, handle_transfer_undo
 import handlers.cancel_tx as ctx
 from handlers.allocation  import (
     start_monthly_allocation, handle_alloc_callback,
@@ -733,6 +733,12 @@ async def _handle_zalo_category_reply(
     selected = buckets[number - 1]
     bucket_id = selected["id"]
 
+    # "🔁 Chuyển tiền giữa các tài khoản": outgoing leg of a move between the
+    # user's own accounts — not spending, not income.
+    if bucket_id == "xfer":
+        await _zalo_finalize_transfer(sender_id, row_num, state, state_key)
+        return
+
     # Backwards compat: stale state from previous version may still have
     # {"id": "new"} in the buckets list. Route to new-category flow.
     if bucket_id == "new":
@@ -826,7 +832,7 @@ async def _handle_zalo_new_cat_name(
         await _zalo_send(sender_id, "Tên category không hợp lệ (1-40 ký tự).")
         return
     bucket_id = _zalo_slugify_label(name)
-    if bucket_id in ("new", "skip"):
+    if bucket_id in ("new", "skip", "xfer"):
         await _zalo_send(sender_id, "Tên này trùng từ khóa hệ thống. Nhập tên khác.")
         return
 
@@ -958,6 +964,30 @@ async def _zalo_finalize_transaction(
                     })
         except Exception as e:
             print(f"[zalo] keyword learn suggestion error: {e}")
+
+
+async def _zalo_finalize_transfer(
+    sender_id: str, row_num: int, state: dict, state_key: str,
+):
+    """Zalo twin of handlers.transaction.handle_transfer_selected."""
+    from handlers import own_transfer as ot
+
+    outcome = ot.apply_outgoing_as_transfer(row_num)
+    if outcome.status == "invalid":
+        await _zalo_send(sender_id, ot.invalid_text(outcome))
+        return
+    summary = ot.outcome_text(outcome)
+
+    queue = state.get("queue") if isinstance(state.get("queue"), list) else []
+    if queue:
+        if await _promote_next_zalo_queue_item(sender_id, state, state_key, prefix=summary):
+            return
+
+    sh.clear_state(state_key)
+    parked = zq.parked_count(sender_id)
+    if parked:
+        summary += f"\n\n📌 Còn {parked} giao dịch chờ phân loại — gửi /pending."
+    await _zalo_send(sender_id, summary)
 
 
 async def _promote_next_zalo_queue_item(
@@ -1929,6 +1959,8 @@ async def _zalo_recat_row(chat_id: str, row_num: int, state_key: str):
         print(f"[cashback] void on zalo /recat failed row={row_num}: {e}")
 
     bucket_map = [{"id": b["id"], "name": b["name"]} for b in buckets]
+    if tx_direction == "out":
+        bucket_map.append({"id": "xfer", "name": tg.TRANSFER_BUTTON_TEXT})
     sh.set_state(state_key, {
         "step": "await_zalo_parent",
         "row_num": row_num,
@@ -1971,6 +2003,8 @@ async def _zalo_cmd_pending(chat_id: str, state_key: str):
         return
 
     bucket_map = [{"id": b["id"], "name": b["name"]} for b in buckets]
+    if item.get("tx_direction", "out") == "out":
+        bucket_map.append({"id": "xfer", "name": tg.TRANSFER_BUTTON_TEXT})
     remaining = zq.parked_count(chat_id)
     remaining_note = f"\n📌 Còn {remaining} giao dịch chờ sau giao dịch này.\n" if remaining else ""
 
@@ -3196,6 +3230,7 @@ async def _process(body: dict):
 _CALLBACK_MIN_PARTS = {
     "p": 2, "s": 2, "al": 2, "recat": 2, "mg": 2, "kw": 2,
     "cb": 2, "acc": 2, "asg": 2, "rpt": 2, "lang": 2, "lr": 2,
+    "xu": 2,    # xu_<row> — undo "Chuyển tiền giữa các tài khoản"
     "ctx": 3,   # ctx_<action>_<row|offset>
 }
 
@@ -3260,6 +3295,8 @@ async def _handle_callback(cb: dict):
         await handle_learn_rule(parts, message_id)
     elif prefix == "ctx":
         await handle_cancel_tx_callback(parts, message_id)
+    elif prefix == "xu":
+        await handle_transfer_undo(parts, message_id)
 
 
 async def _handle_message(message: dict):
@@ -3595,7 +3632,8 @@ async def _tg_recat_by_row(row_num: int):
         "pending_tx_queue": prev_pending,
     })
 
-    buttons = tg.build_bucket_buttons(buckets, f"p_{row_num}", include_new=True)
+    buttons = tg.build_bucket_buttons(buckets, f"p_{row_num}", include_new=True,
+                                      include_transfer=True)
     await tg.send_with_buttons(
         f"↩️ *Re-categorize: -{sh.fmt_amount(amount, currency)}*\n"
         f"`{md_safe(description)}`\n\nKhoản này thuộc mục nào?",
@@ -3889,7 +3927,8 @@ async def _tg_cmd_pending():
 
     frequent = sh.get_frequent_categories(3)
     buttons = tg.build_bucket_buttons(buckets, f"p_{row_num}", include_new=True,
-                                      frequent_ids=frequent)
+                                      frequent_ids=frequent,
+                                      include_transfer=item.get("tx_direction", "out") == "out")
     await tg.send_with_buttons(
         f"💸 *-{sh.fmt_amount(amount, currency)}*\n"
         f"`{md_safe(description)}`\n\n"

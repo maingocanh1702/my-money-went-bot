@@ -129,6 +129,7 @@ async def test_zalo_recat_uses_row_month_for_buckets(recat_world):
 
     state = sh.get_state(ZALO_KEY) or {}
     assert state.get("step") == "await_zalo_parent"
-    bucket_ids = [b["id"] for b in state.get("buckets") or []]
+    # "xfer" is the own-account transfer option offered on outgoing money.
+    bucket_ids = [b["id"] for b in state.get("buckets") or [] if b["id"] != "xfer"]
     assert bucket_ids == ["trip"], \
         f"cross-month recat must use the tx's month buckets, got {bucket_ids}"

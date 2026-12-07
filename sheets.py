@@ -4076,6 +4076,150 @@ def append_transfer(
     return (row_num, "ok")
 
 
+# ─── Own-account transfers recognised AFTER both legs were recorded ─────
+# A bank notification / SePay webhook / e-mail records each side of a move
+# between two of the user's own accounts as an independent row: "Tiền ra" on
+# the source and "Tiền vào" on the destination. Left alone the second one shows
+# up as income and the first as spending. These helpers re-label such a pair as
+# a transfer (col R = "transfer", linked through col S) so /report keeps both
+# out of income and spending. Account balances never change: each row keeps its
+# own single ledger leg on its own account.
+
+TRANSFER_PAIR_WINDOW_MIN = 30
+TRANSFER_LABEL = "Chuyển tiền giữa các tài khoản"
+
+
+def _pad(row: list, n: int = 22) -> list:
+    return list(row) + [""] * (n - len(row))
+
+
+def _row_ledger_type(row: list) -> str:
+    return (row[17] if len(row) > 17 else "").strip().lower()
+
+
+def find_transfer_counterparts(
+    row_num: int, *, window_minutes: int = TRANSFER_PAIR_WINDOW_MIN,
+) -> list[int]:
+    """Rows that could be the other half of the transfer `row_num` belongs to.
+
+    A counterpart has the opposite direction, the same amount and currency, a
+    DIFFERENT account the bot tracks, no link yet, is not cancelled, and sits
+    within `window_minutes` of this row. Closest first.
+
+    Which rows qualify depends on the side asked about, so a real income can
+    never be re-labelled by accident:
+      - asked about an outgoing row (the user just chose "transfer" for it):
+        unflagged incoming rows qualify;
+      - asked about an incoming row (it just arrived): only outgoing rows the
+        user has ALREADY flagged as a transfer and that are still unlinked.
+    """
+    rows = _sheet(S.TRANSACTIONS).get_all_values()
+    if row_num < 2 or row_num > len(rows):
+        return []
+    me = _pad(rows[row_num - 1])
+    if is_cancelled(me):
+        return []
+    my_account = (me[16] or "").strip()
+    my_type = me[6]
+    my_amount = _parse_amount(me[7]) or 0.0
+    my_cur = row_currency(me)
+    my_dt = _parse_local_datetime(me[1])
+    if my_type not in ("Tiền ra", "Tiền vào") or not my_account or my_amount <= 0 or not my_dt:
+        return []
+
+    want = "Tiền vào" if my_type == "Tiền ra" else "Tiền ra"
+    found: list[tuple[float, int]] = []
+    for i, r in enumerate(rows[1:], start=2):
+        r = _pad(r)
+        if i == row_num or r[6] != want:
+            continue
+        if is_cancelled(r) or r[18].strip():
+            continue
+        account = (r[16] or "").strip()
+        if not account or account == my_account or not find_account_by_id(account):
+            continue
+        if row_currency(r) != my_cur or abs((_parse_amount(r[7]) or 0.0) - my_amount) > 0.005:
+            continue
+        ltype = _row_ledger_type(r)
+        if my_type == "Tiền ra":
+            if ltype not in ("", "income"):
+                continue
+        elif ltype != "transfer":
+            continue
+        dt = _parse_local_datetime(r[1])
+        if not dt:
+            continue
+        gap = abs((dt - my_dt).total_seconds())
+        if gap <= window_minutes * 60:
+            found.append((gap, i))
+    return [i for _, i in sorted(found)]
+
+
+def mark_transfer_leg(row_num: int, linked_row: int | str = "") -> None:
+    """Turn one existing Transactions row into one leg of an own-account transfer.
+
+    Sets col R = "transfer", col S = the partner row (if known), confirms the
+    row (a transfer needs no category) and makes sure its single ledger leg
+    exists. Idempotent: an income row whose ledger leg was already written when
+    it arrived keeps that leg, so balances never move.
+    """
+    ws = _sheet(S.TRANSACTIONS)
+    row = _pad(ws.row_values(row_num))
+    if is_cancelled(row):
+        raise ValueError(f"row {row_num} cannot be a transfer leg")
+    ws.update(f"K{row_num}:N{row_num}", [["", "", "FALSE", "TRUE"]])
+    ws.update_cell(row_num, 18, "transfer")
+    ws.update_cell(row_num, 19, str(linked_row) if linked_row != "" else "")
+
+    account_id = (row[16] or "").strip()
+    acc = find_account_by_id(account_id) if account_id else None
+    amount = _parse_amount(row[7]) or 0.0
+    currency = row_currency(row)
+    if acc and amount > 0 and currency.upper() == acc["currency"].upper() \
+            and not is_ledger_applied(row_num):
+        outgoing = row[6] != "Tiền vào"
+        append_ledger_entry(
+            tx_row_num=row_num, account_id=account_id,
+            direction="-" if outgoing else "+",
+            amount=amount, currency=currency, tx_type="transfer",
+            leg="out" if outgoing else "in",
+            notes="transfer (own accounts)",
+        )
+        mark_ledger_applied(row_num)
+        update_account_cache(account_id)
+    _invalidate_tx_rows_cache()
+
+
+def link_transfer_rows(row_a: int, row_b: int) -> None:
+    """Point two transfer legs at each other (col S on both)."""
+    ws = _sheet(S.TRANSACTIONS)
+    ws.update_cell(row_a, 19, str(row_b))
+    ws.update_cell(row_b, 19, str(row_a))
+    _invalidate_tx_rows_cache()
+
+
+def unmark_transfer_leg(row_num: int) -> bool:
+    """Undo `mark_transfer_leg` on one row. Returns False if it was not a transfer.
+
+    An incoming row goes back to income and keeps its ledger leg. An outgoing
+    row is reset the way /recat does it (ledger leg voided, row unconfirmed) so
+    the caller can ask for its category again.
+    """
+    ws = _sheet(S.TRANSACTIONS)
+    row = _pad(ws.row_values(row_num))
+    if _row_ledger_type(row) != "transfer":
+        return False
+    incoming = row[6] == "Tiền vào"
+    ws.update_cell(row_num, 18, "income" if incoming else "expense")
+    ws.update_cell(row_num, 19, "")
+    if incoming:
+        ws.update(f"K{row_num}:N{row_num}", [["", "", "FALSE", "FALSE"]])
+        _invalidate_tx_rows_cache()
+    else:
+        reset_transaction_row(row_num)
+    return True
+
+
 def append_cc_payment(
     *,
     bank_account_id: str,

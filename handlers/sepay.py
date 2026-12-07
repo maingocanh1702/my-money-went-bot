@@ -553,6 +553,17 @@ async def _handle_transaction(payload: dict, *, trusted_email: bool,
             f"`{md_safe(description)}`"
         )
 
+        # If the user already flagged the matching outgoing leg as a move between
+        # their own accounts, pair this incoming leg with it (never the reverse
+        # guess: an unflagged outgoing row never turns an income into a transfer).
+        try:
+            from handlers import own_transfer as ot
+            paired = ot.pair_incoming_if_flagged(row_num)
+            if paired:
+                await tg.send_text(ot.incoming_paired_text(paired))
+        except Exception as e:
+            print(f"[own_transfer] incoming pairing error row={row_num}: {e}")
+
         # Parallel Zalo notification (income = info only, no category picker)
         if ZALO_ENABLED and ZALO_CHAT_ID:
             try:
@@ -669,7 +680,7 @@ async def _handle_transaction(payload: dict, *, trusted_email: bool,
     # the Zalo picker (UnboundLocalError swallowed by the except below).
     frequent = sh.get_frequent_categories(3)
     buttons = tg.build_bucket_buttons(buckets, f"p_{row_num}", include_new=True,
-                                      frequent_ids=frequent)
+                                      frequent_ids=frequent, include_transfer=True)
 
     queue_item = {
         "row_num": row_num,
