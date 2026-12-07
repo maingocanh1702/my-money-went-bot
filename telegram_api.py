@@ -115,13 +115,19 @@ async def set_my_commands():
     await _client.post(f"{BASE}/setMyCommands", json={"commands": commands})
 
 
+TRANSFER_BUTTON_TEXT = "🔁 Chuyển tiền giữa các tài khoản"
+
+
 def build_bucket_buttons(buckets: list[dict], prefix: str, include_new: bool = False,
-                         frequent_ids: list[str] | None = None) -> list[list]:
+                         frequent_ids: list[str] | None = None,
+                         include_transfer: bool = False) -> list[list]:
     """2-column grid of bucket buttons with optional frequent-first row.
 
     If `frequent_ids` is provided, those buckets are shown first as a
     highlighted '⚡' row, then the remaining buckets follow in 2-column grid.
     If `include_new=True`, append a full-width '➕ New category' button.
+    If `include_transfer=True` (outgoing money only), append a full-width
+    '🔁 Chuyển tiền giữa các tài khoản' button — callback `{prefix}_xfer`.
     """
     freq_set = set(frequent_ids or [])
     freq_buckets = []
@@ -149,6 +155,8 @@ def build_bucket_buttons(buckets: list[dict], prefix: str, include_new: bool = F
         for b in rest_buckets
     ]
     rows += [rest_buttons[i:i+2] for i in range(0, len(rest_buttons), 2)]
+    if include_transfer:
+        rows.append([{"text": TRANSFER_BUTTON_TEXT, "callback_data": f"{prefix}_xfer"}])
     if include_new:
         rows.append([{"text": "➕ New category", "callback_data": f"{prefix}_new"}])
     return rows

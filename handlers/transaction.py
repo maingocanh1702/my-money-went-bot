@@ -166,6 +166,12 @@ async def handle_parent_selected(parts: list[str], message_id: int):
             )
         return
 
+    # User tapped "🔁 Chuyển tiền giữa các tài khoản" — outgoing leg of a move
+    # between their own accounts: not spending, not income.
+    if bucket_id == "xfer":
+        await handle_transfer_selected(row_num, message_id)
+        return
+
     # User tapped "➕ New category" — prompt for name, defer finalize until name is provided
     if bucket_id == "new":
         prev_state = sh.get_state(CHAT_ID) or {}
@@ -202,6 +208,58 @@ async def handle_parent_selected(parts: list[str], message_id: int):
         "message_id":      message_id,
         "sub_msg_id":      sub_msg_id,
     })
+
+
+def _is_outgoing_row(row: list) -> bool:
+    return len(row) > 6 and row[6] == "Tiền ra"
+
+
+async def handle_transfer_selected(row_num: int, message_id: int):
+    """Flag an outgoing row as a move between the user's own accounts.
+
+    Pairs it with the matching incoming row when that already arrived; if it
+    has not, the incoming webhook pairs itself later. The reply carries an undo
+    button because a wrong flag hides real spending.
+    """
+    from handlers import own_transfer as ot
+
+    outcome = ot.apply_outgoing_as_transfer(row_num)
+    if outcome.status == "invalid":
+        await tg.edit_message(message_id, ot.invalid_text(outcome))
+        return
+
+    state = sh.get_state(CHAT_ID) or {}
+    pending = state.get("pending_tx_queue") or []
+    sh.clear_state(CHAT_ID)
+    await tg.edit_message(
+        message_id, ot.outcome_text(outcome),
+        inline_keyboard=[[{"text": "↩️ Hoàn tác", "callback_data": f"xu_{row_num}"}]],
+    )
+    if pending:
+        sh.set_state(CHAT_ID, {**(sh.get_state(CHAT_ID) or {}), "pending_tx_queue": pending})
+        await tg.send_text(
+            f"📌 Còn *{len(pending)} giao dịch* chờ phân loại. Dùng /pending để tiếp tục."
+        )
+
+
+async def handle_transfer_undo(parts: list[str], message_id: int):
+    """callback_data: xu_{rowNum} — put a flagged transfer back the way it was."""
+    from handlers import own_transfer as ot
+
+    try:
+        row_num = int(parts[1])
+    except (IndexError, ValueError):
+        return
+    restored = ot.undo_transfer(row_num)
+    if not restored:
+        await tg.edit_message(message_id, "ℹ️ Không có chuyển tiền nào để hoàn tác.")
+        return
+    # The outgoing row is unconfirmed again — ask its category the usual way.
+    for r in restored:
+        if _is_outgoing_row(sh.get_transaction_row(r)):
+            await handle_recategorize(["recat", str(r)], message_id)
+            return
+    await tg.edit_message(message_id, "↩️ Đã hoàn tác: khoản tiền vào tính lại là thu nhập.")
 
 
 async def handle_sub_selected(parts: list[str], message_id: int):
@@ -247,7 +305,7 @@ async def handle_inline_new_cat_name(text: str, state: dict):
     nid = re.sub(r"[^a-z0-9_]", "", nid) or "custom"
 
     # Reserved sentinels — would collide with callback "p_{row}_new" / "p_{row}_skip"
-    if nid in ("new", "skip"):
+    if nid in ("new", "skip", "xfer"):
         await tg.send_text(f"⚠️ Tên *{name}* trùng từ khóa hệ thống. Nhập tên khác.")
         return
 
@@ -325,7 +383,8 @@ async def handle_recategorize(parts: list[str], message_id: int):
 
     frequent = sh.get_frequent_categories(3)
     buttons = tg.build_bucket_buttons(buckets, f"p_{row_num}", include_new=True,
-                                      frequent_ids=frequent)
+                                      frequent_ids=frequent,
+                                      include_transfer=_is_outgoing_row(row))
     old_label = f"\nHiện: *{old_cat_name}*" if old_cat_name else ""
     await tg.edit_message(
         message_id,
