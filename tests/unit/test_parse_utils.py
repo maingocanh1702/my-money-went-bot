@@ -156,7 +156,7 @@ def test_the_parse_modules_import_without_config_or_sheets():
     """config.py exits when the bot's env is missing; the offline scripts import these modules."""
     code = (
         "import sys; sys.path.insert(0, %r)\n"
-        "import handlers.parse_utils, handlers.noti_parser, handlers.noti_parser_tcb, handlers.noti_payload\n"
+        "import handlers.parse_utils, handlers.noti_parser, handlers.noti_parser_tcb, handlers.noti_parser_ocb, handlers.noti_parser_tpb, handlers.noti_payload\n"
         "assert 'config' not in sys.modules and 'sheets' not in sys.modules, sorted(sys.modules)\n"
     ) % str(ROOT)
     done = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True,

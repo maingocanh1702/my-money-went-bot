@@ -1,0 +1,22 @@
+{
+  "payload": {
+    "platform": "ios",
+    "bank_hint": "tpb",
+    "app_id": "",
+    "title": "TPBank Mobile",
+    "subtitle": "",
+    "body": "(TPBank): 08/12/26;15:15\nTK: xxxx1234567\nPS:+2.000VND\nSD: 1.234.567VND\nSD KHA DUNG: 1.234.567VND\nND: NGUYEN VAN A chuyen tien\nSO GD: 999ITC0000000001",
+    "posted_at": "Dec 8, 2026 at 3:15 PM",
+    "notif_key": "",
+    "device_id": "fixture-device",
+    "client_version": "ios-shortcut-1"
+  },
+  "expected": {
+    "amount": 2000.0,
+    "direction": "in",
+    "currency": "VND",
+    "transaction_date": "2026-12-08T15:15:00+07:00",
+    "account_hint": "****4567",
+    "cancellation": false
+  }
+}

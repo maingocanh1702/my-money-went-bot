@@ -1,0 +1,22 @@
+{
+  "payload": {
+    "platform": "ios",
+    "bank_hint": "ocb",
+    "app_id": "",
+    "title": "Thông báo biến động số dư",
+    "subtitle": "",
+    "body": "08/12 15:14\nTài khoản: 123456\nSố tiền: +2,000 VND\nSố dư: 1,234,567 VND\nNội dung: NGUYEN VAN A chuyen tien",
+    "posted_at": "Dec 8, 2026 at 3:14 PM",
+    "notif_key": "",
+    "device_id": "fixture-device",
+    "client_version": "ios-shortcut-1"
+  },
+  "expected": {
+    "amount": 2000.0,
+    "direction": "in",
+    "currency": "VND",
+    "transaction_date": "2026-12-08T15:14:00+07:00",
+    "account_hint": "****3456",
+    "cancellation": false
+  }
+}

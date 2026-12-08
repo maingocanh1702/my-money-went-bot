@@ -13,7 +13,9 @@ caller whether that was a non-transaction push (skipped) or a transaction the pa
 """
 import re
 
+from handlers.noti_parser_ocb import parse_ocb_noti as _parse_ocb_noti
 from handlers.noti_parser_tcb import parse_tcb_noti as _parse_tcb_noti
+from handlers.noti_parser_tpb import parse_tpb_noti as _parse_tpb_noti
 from handlers.noti_payload import fold_text
 
 # Android package name -> bank code. Empty on purpose: tests/fixtures/noti/_apps.json does not exist, and it
@@ -33,7 +35,7 @@ def _parse_cake_noti(fields: dict) -> dict | None:
     return None
 
 
-_PARSERS = {"tcb": _parse_tcb_noti, "cake": _parse_cake_noti}
+_PARSERS = {"tcb": _parse_tcb_noti, "ocb": _parse_ocb_noti, "tpb": _parse_tpb_noti, "cake": _parse_cake_noti}
 
 
 def known_banks() -> frozenset[str]:
