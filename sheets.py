@@ -879,6 +879,30 @@ def append_noti_inbox_row(values: dict) -> int | None:
     return _appended_row_number(response)
 
 
+# -----------------------------------------------------
+# Email Unparsed — bank emails that look like a transaction but no parser reads
+# -----------------------------------------------------
+EMAIL_UNPARSED_HEADER = [
+    "received_at", "bank", "from", "subject", "email_date", "body", "attempts", "status",
+]
+
+
+def _ensure_email_unparsed_tab():
+    return _ensure_tab_with_header(S.EMAIL_UNPARSED, EMAIL_UNPARSED_HEADER, rows=500)
+
+
+def append_email_unparsed_row(values: list) -> int | None:
+    """Append one quarantined email; returns its 1-based sheet row, None if the answer does not say.
+
+    The text is untrusted, so it goes in with value_input_option="RAW" (a body that
+    starts with = + - or @ stays literal text, never a formula). A failure
+    propagates: the caller must then keep answering 503, because this row is the
+    only copy the bot holds of an email it is about to stop retrying.
+    """
+    response = _ensure_email_unparsed_tab().append_row(values, value_input_option="RAW")
+    return _appended_row_number(response)
+
+
 def _appended_row_number(response) -> int | None:
     """The row values.append wrote, from its `updates.updatedRange`; None for any other answer."""
     try:
@@ -3473,8 +3497,16 @@ def set_state(chat_id: str, obj: dict):
     import json
     chat_id_s = str(chat_id)
     ws = _sheet(S.BOT_STATE)
-    payload = json.dumps(obj, ensure_ascii=False)
     now_str = datetime.utcnow().isoformat()
+
+    # The language preference lives in the same JSON as the flow state, but dozens of
+    # flows write a fresh {"step": ...}. Without this, the first such write erased
+    # "lang" from the sheet and the next restart/deploy silently reverted /lang en to
+    # Vietnamese. Carry it over unless the caller sets it explicitly (set_lang does).
+    if "lang" not in obj:
+        prev = _state_cache.get(chat_id_s)
+        if isinstance(prev, dict) and prev.get("lang"):
+            obj = {**obj, "lang": prev["lang"]}
 
     row_num = _state_row_cache.get(chat_id_s)
     if row_num is None:
@@ -3484,13 +3516,22 @@ def set_state(chat_id: str, obj: dict):
         for index, r in enumerate(rows, start=2):
             if len(r) >= 1 and str(r[0]) == chat_id_s:
                 row_num = index
+                if "lang" not in obj and len(r) >= 2:
+                    try:
+                        old = json.loads(r[1])
+                    except Exception:
+                        old = None
+                    if isinstance(old, dict) and old.get("lang"):
+                        obj = {**obj, "lang": old["lang"]}
                 break
         if row_num is None:
             row_num = len(rows) + 2
-            ws.append_row([chat_id_s, payload, now_str])
+            ws.append_row([chat_id_s, json.dumps(obj, ensure_ascii=False), now_str])
             _state_row_cache[chat_id_s] = row_num
             _state_cache[chat_id_s] = obj
             return
+
+    payload = json.dumps(obj, ensure_ascii=False)
 
     # Batch B:C trong 1 update thay vì 2 update_cell
     ws.update(f"B{row_num}:C{row_num}", [[payload, now_str]])
@@ -4101,6 +4142,8 @@ def append_transfer(
 # own single ledger leg on its own account.
 
 TRANSFER_PAIR_WINDOW_MIN = 30
+# Automatic detection (nobody pressed the button) is stricter: a short window.
+TRANSFER_AUTO_WINDOW_MIN = 10
 
 
 def _pad(row: list, n: int = 22) -> list:
@@ -4113,6 +4156,7 @@ def _row_ledger_type(row: list) -> str:
 
 def find_transfer_counterparts(
     row_num: int, *, window_minutes: int = TRANSFER_PAIR_WINDOW_MIN,
+    auto_window_minutes: int | None = None,
 ) -> list[int]:
     """Rows that could be the other half of the transfer `row_num` belongs to.
 
@@ -4155,16 +4199,24 @@ def find_transfer_counterparts(
         if row_currency(r) != my_cur or abs((_parse_amount(r[7]) or 0.0) - my_amount) > 0.005:
             continue
         ltype = _row_ledger_type(r)
+        limit = window_minutes
         if my_type == "Tiền ra":
             if ltype not in ("", "income"):
                 continue
-        elif ltype != "transfer":
+            if auto_window_minutes is not None:
+                limit = auto_window_minutes
+        elif ltype == "transfer":
+            pass                          # the user flagged it: normal window
+        elif auto_window_minutes is not None and ltype in ("", "expense") \
+                and not is_confirmed(r):
+            limit = auto_window_minutes   # unflagged, still uncategorized
+        else:
             continue
         dt = _parse_local_datetime(r[1])
         if not dt:
             continue
         gap = abs((dt - my_dt).total_seconds())
-        if gap <= window_minutes * 60:
+        if gap <= limit * 60:
             found.append((gap, i))
     return [i for _, i in sorted(found)]
 
