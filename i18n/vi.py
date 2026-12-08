@@ -320,4 +320,32 @@ STRINGS: dict[str, str] = {
         "Nếu bạn không tiêu nhiều như vậy, token `NOTI_SECRET` có thể đã bị lộ: hãy đổi token trên Railway. "
         "Ngày mai chạy `scripts/noti_reprocess.py` để ghi các noti thật."
     ),
+
+    # ── Own-account transfers, account line, /accounts rename ──
+    "xfer.label":           "Chuyển tiền giữa các tài khoản",
+    "xfer.paired":          "🔁 *{label}*\n{amount}: {from_name} → {to_name}\n_Không tính vào thu nhập hay chi tiêu._",
+    "xfer.ambiguous":       "🔁 *{label}* — đã ghi -{amount}.\n_Có nhiều khoản tiền vào cùng số tiền, mình chưa tự ghép. Khoản tiền vào vẫn tính là thu nhập cho tới khi bạn sửa._",
+    "xfer.unpaired":        "🔁 *{label}* — đã ghi -{amount} từ {from_name}.\n_Chưa thấy khoản tiền vào tương ứng ở tài khoản khác. Khi nó về mình sẽ tự ghép._",
+    "xfer.incoming_paired": "🔁 *{label}*\n+{amount}: {from_name} → {to_name}\n_Đã ghép với khoản chuyển ra, không tính là thu nhập._",
+    "xfer.invalid.cancelled":        "ℹ️ Giao dịch này đã huỷ — khôi phục bằng /cancel_tx trước.",
+    "xfer.invalid.already_internal": "ℹ️ Giao dịch này đã là chuyển khoản / trả thẻ.",
+    "xfer.invalid.not_outgoing":     "ℹ️ Chỉ đánh dấu được khoản tiền ra là chuyển tiền giữa các tài khoản.",
+    "xfer.invalid.not_found":        "⚠️ Không tìm thấy giao dịch này.",
+    "xfer.btn_undo":        "↩️ Hoàn tác",
+    "xfer.undo_none":       "ℹ️ Không có chuyển tiền nào để hoàn tác.",
+    "xfer.undo_done":       "↩️ Đã hoàn tác: khoản tiền vào tính lại là thu nhập.",
+    "xfer.pending_left":    "📌 Còn *{count} giao dịch* chờ phân loại. Dùng /pending để tiếp tục.",
+    "report.cc_pay":        "Trả CC",
+    "acct.unknown":         "chưa xác định",
+    "acct.rename.usage":    "Usage: /accounts rename <slug> <tên mới>\nVd: /accounts rename bank_6789 Techcombank •••• 6789\nDùng /accounts để xem slug.",
+    "acct.rename.too_long": "Tên tối đa 60 ký tự. Thử lại.",
+    "acct.rename.not_found": "Tài khoản {slug} không tồn tại. /accounts để xem danh sách.",
+    "acct.rename.done":     "Đã đổi tên: {old} → {new}",
+    "acct.rename.hint":     "Dùng `/accounts rename <slug> <tên mới>` để đổi tên hiển thị.",
 }
+
+from i18n.vi_extra import EXTRA as _EXTRA  # noqa: E402
+STRINGS.update(_EXTRA)
+
+from i18n.vi_manual import EXTRA as _MANUAL  # noqa: E402
+STRINGS.update(_MANUAL)

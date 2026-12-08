@@ -44,6 +44,7 @@ import sheets as sh
 import telegram_api as tg
 from i18n.core import t
 from utils import parse_money
+from i18n.core import t as _tr
 
 
 # ─── Helpers ──────────────────────────────────────────────────
@@ -129,12 +130,7 @@ async def prompt_zalo_new_account(source_key: str, identifier: str, tx_row_num: 
 
     masked = _mask(identifier)
     await messenger.send_text(
-        f"Tài khoản/thẻ chưa liên kết: {masked}\n"
-        f"nguồn: {source_key}\n\n"
-        "Bot chưa nhận diện tài khoản/thẻ này.\n"
-        f"Reply: setup {setup_key}\n"
-        f"Hoặc: skip {setup_key}\n\n"
-        "Cài đặt còn hiệu lực 24h.",
+        _tr("accounts.prompt_zalo_new_account.1", masked=masked, source_key=source_key, setup_key=setup_key),
         channel="zalo",
         recipient_id=ZALO_CHAT_ID,
     )
@@ -163,7 +159,7 @@ async def handle_accounts_callback(parts: list[str], message_id: int):
         setup_key = parts[2] if len(parts) >= 3 else ""
         if setup_key:
             sh.mark_pending_skipped(setup_key)
-        await tg.edit_message(message_id, "⏭️ Đã skip — tx ghi không gắn account.")
+        await tg.edit_message(message_id, _tr("accounts.handle_accounts_callback.1"))
         sh.clear_state(CHAT_ID)
     elif action == "type":
         # acc_type_{bank|debit|credit|cash}
@@ -185,7 +181,7 @@ async def _start_setup(message_id: int, setup_key: str):
     if not setup_key:
         await tg.edit_message(
             message_id,
-            "⚠️ Callback thiếu setup_key (prompt cũ?). Chờ tx tiếp theo nhé."
+            _tr("accounts.start_setup.1")
         )
         return
 
@@ -193,7 +189,7 @@ async def _start_setup(message_id: int, setup_key: str):
     if not entry:
         await tg.edit_message(
             message_id,
-            "⚠️ Phiên setup đã hết hạn hoặc đã hoàn tất. /accounts để add tay."
+            _tr("accounts.start_setup.2")
         )
         return
 
@@ -215,7 +211,7 @@ async def _start_setup(message_id: int, setup_key: str):
 async def handle_new_account_name(text: str, state: dict):
     name = text.strip()
     if not (1 <= len(name) <= 60):
-        await tg.send_text("⚠️ Tên 1-60 ký tự. Thử lại.")
+        await tg.send_text(_tr("accounts.handle_new_account_name.1"))
         return
     pending = state.get("pending_account") or {}
     pending["name"] = name
@@ -267,8 +263,7 @@ async def _on_currency_picked(currency: str, message_id: int):
         _set({"pending_account": pending, "step": "await_credit_limit"})
         await tg.edit_message(message_id, f"Currency: *{currency}* ✅")
         await tg.send_text(
-            "🧾 Credit card setup\n\n"
-            f"*Hạn mức* ({currency})? (số, vd `30000000`)"
+            _tr("accounts.on_currency_picked.1", currency=currency)
         )
     else:
         pending["starting_balance"] = 0
@@ -310,10 +305,10 @@ def parse_billing_day(text: str) -> tuple[int | None, bool, str | None]:
     if s in ("", "skip", "-", "0", "bỏ qua", "bo qua"):
         return None, True, None
     if not s.isdigit():
-        return None, False, "⚠️ Nhập một số ngày 1–28, hoặc 'skip'."
+        return None, False, _tr("accounts.parse_billing_day.1")
     d = int(s)
     if not 1 <= d <= 28:
-        return None, False, "⚠️ Ngày phải trong 1–28 (tránh 29–31 vì không phải tháng nào cũng có)."
+        return None, False, _tr("accounts.parse_billing_day.2")
     return d, True, None
 
 
@@ -323,7 +318,7 @@ def parse_billing_day(text: str) -> tuple[int | None, bool, str | None]:
 async def handle_new_account_balance(text: str, state: dict):
     val = parse_money(text)
     if val is None or val < 0:
-        await tg.send_text("⚠️ Số không hợp lệ. Nhập số dương (vd `1000000`).")
+        await tg.send_text(_tr("accounts.handle_new_account_balance.1"))
         return
     pending = state.get("pending_account") or {}
     pending["starting_balance"] = val
@@ -338,7 +333,7 @@ async def handle_credit_limit(text: str, state: dict):
     """
     val = parse_money(text)
     if val is None or val <= 0:
-        await tg.send_text("⚠️ Hạn mức phải là số dương.")
+        await tg.send_text(_tr("accounts.handle_credit_limit.1"))
         return
     pending = state.get("pending_account") or {}
     pending["credit_limit"] = val
@@ -353,14 +348,13 @@ async def handle_credit_outstanding(text: str, state: dict):
     """
     val = parse_money(text)
     if val is None or val < 0:
-        await tg.send_text("⚠️ Dư nợ phải ≥ 0. Nhập số hợp lệ (vd `3000000` hoặc `0`).")
+        await tg.send_text(_tr("accounts.handle_credit_outstanding.1"))
         return
     pending = state.get("pending_account") or {}
     limit = float(pending.get("credit_limit") or 0)
     if val > limit:
         await tg.send_text(
-            f"⚠️ Dư nợ ({sh.fmt_amount(val)}) lớn hơn hạn mức ({sh.fmt_amount(limit)})."
-            f" Kiểm tra lại số."
+            _tr("accounts.handle_credit_outstanding.2", v=sh.fmt_amount(val), v2=sh.fmt_amount(limit))
         )
         return
     pending["starting_outstanding"] = val
@@ -403,7 +397,7 @@ async def _commit(state: dict):
     trigger_row = state.get("new_acct_row_num")
 
     if not pending.get("id") or not pending.get("type") or not pending.get("currency"):
-        await tg.send_text("⚠️ Thiếu dữ liệu, hủy. Thử lại bằng /accounts add.")
+        await tg.send_text(_tr("accounts.commit.1"))
         sh.clear_state(CHAT_ID)
         return
 
@@ -430,7 +424,7 @@ async def _commit(state: dict):
         if existing_by_source:
             account_id = existing_by_source["id"]
             bind_message = (
-                f"ℹ️ Tài khoản `{account_id}` đã có sẵn (onboarding song song) — dùng cái cũ."
+                _tr("accounts.commit.2", account_id=account_id)
             )
         else:
             ok = sh.add_account(
@@ -456,15 +450,13 @@ async def _commit(state: dict):
                     sh.add_source_key_to_account(slug_match["id"], source_key)
                     account_id = slug_match["id"]
                     bind_message = (
-                        f"🔗 Tài khoản `{account_id}` đã có sẵn — đã link thêm nguồn "
-                        f"`{source_key}` vào tài khoản này."
+                        _tr("accounts.commit.3", account_id=account_id, source_key=source_key)
                     )
                 else:
                     # Manual onboarding (no source) hitting an existing slug,
                     # or slug genuinely conflicting — bail with guidance.
                     await tg.send_text(
-                        f"⚠️ Slug `{pending['id']}` đã tồn tại. "
-                        f"Hủy. Thử lại với tên khác (vd thêm số / hậu tố)."
+                        _tr("accounts.commit.4", v=pending['id'])
                     )
                     sh.clear_state(CHAT_ID)
                     return
@@ -495,14 +487,12 @@ async def _commit(state: dict):
         summary = bind_message
     else:
         summary = (
-            f"✅ Tài khoản *{pending['name']}* đã cài đặt\n"
-            f"  · slug: `{account_id}`\n"
-            f"  · loại: {pending['type']} · {pending['currency']}\n"
+            _tr("accounts.commit.5", v=pending['name'], account_id=account_id, v2=pending['type'], v3=pending['currency'])
         )
         if source_key:
             summary += f"  · source: `{source_key}`\n"
     if backfilled:
-        summary += f"\n🔁 Đã backfill {backfilled} tx gần đây."
+        summary += _tr("accounts.commit.6", backfilled=backfilled)
     await tg.send_text(summary)
 
 
@@ -524,7 +514,7 @@ def _account_list_lines() -> list[str]:
     """
     accounts = sh.get_active_accounts(force_refresh=True)
     if not accounts:
-        return ["_Chưa có account nào. Dùng `/accounts add` để tạo, hoặc đợi tx mới đến — bot sẽ tự ping._"]
+        return [_tr("accounts.account_list_lines.1")]
 
     lines: list[str] = []
     for a in accounts:
@@ -537,15 +527,34 @@ def _account_list_lines() -> list[str]:
         if source_keys:
             block.append("  · source: " + ", ".join(f"`{k}`" for k in source_keys))
         else:
-            block.append("  · source: _(chưa map nguồn nào — tx mới sẽ trigger onboarding)_")
+            block.append(_tr("accounts.account_list_lines.2"))
         lines.append("\n".join(block))
     return lines
+
+
+def apply_rename(parts: list[str]) -> tuple[bool, str]:
+    """Shared by Telegram and Zalo: `/accounts rename <slug> <new name>`.
+
+    Returns (ok, plain-text reply). Only the display name changes; the slug and
+    everything keyed on it stay as they are.
+    """
+    slug = parts[2].strip() if len(parts) >= 3 else ""
+    new_name = " ".join(parts[3:]).strip()
+    if not slug or not new_name:
+        return False, t("acct.rename.usage")
+    if len(new_name) > 60:
+        return False, t("acct.rename.too_long")
+    old = sh.rename_account(slug, new_name)
+    if old is None:
+        return False, t("acct.rename.not_found", slug=slug)
+    return True, t("acct.rename.done", old=old, new=new_name)
 
 
 async def cmd_accounts(text: str = ""):
     """Subcommands:
       /accounts                  → list configured accounts (default)
       /accounts add              → manual onboarding wizard
+      /accounts rename <slug> <name> → change the display name
       /accounts assign <slug>    → bulk-assign all unmapped tx (same currency
                                    as the account) → this account. One-time
                                    recovery for historical tx that pre-date
@@ -568,8 +577,7 @@ async def cmd_accounts(text: str = ""):
             "pending_account":     {},
         })
         await tg.send_text(
-            "📝 *Setup account mới* (manual)\n\n"
-            "Tên hiển thị (vd: `Ngân hàng chính`, `Cake Visa ****8421`):"
+            _tr("accounts.cmd_accounts.1")
         )
         return
 
@@ -578,12 +586,16 @@ async def cmd_accounts(text: str = ""):
         await _cmd_accounts_assign(slug)
         return
 
+    if sub == "rename":
+        _ok, reply = apply_rename(parts)
+        await tg.send_text(reply)
+        return
+
     # Default: list mode
     lines = _account_list_lines()
-    msg = "🏦 *Tài khoản đã cài đặt*\n\n" + "\n\n".join(lines)
+    msg = _tr("accounts.cmd_accounts.2") + "\n\n".join(lines)
     msg += (
-        "\n\n_Dùng `/accounts add` để thêm account mới, hoặc `/report` xem chi tiêu."
-        "\nDùng `/accounts assign <slug>` để gán tx lịch sử chưa map → 1 account._"
+        _tr("accounts.cmd_accounts.3", v=t('acct.rename.hint'))
     )
     await tg.send_text(msg)
 
@@ -604,17 +616,14 @@ async def _cmd_accounts_assign(slug: str):
     """
     if not slug:
         await tg.send_text(
-            "Usage: `/accounts assign <slug>`\n"
-            "Vd: `/accounts assign bank_3456`\n\n"
-            "Gán tất cả tx (cùng currency) chưa map account → account này.\n"
-            "Dùng /accounts để xem list slug."
+            _tr("accounts.cmd_accounts_assign.1")
         )
         return
 
     acc = sh.find_account_by_id(slug)
     if not acc:
         await tg.send_text(
-            f"⚠️ Tài khoản `{slug}` không tồn tại. /accounts để xem danh sách."
+            _tr("accounts.cmd_accounts_assign.2", slug=slug)
         )
         return
 
@@ -652,8 +661,7 @@ async def _cmd_accounts_assign(slug: str):
 
     if not candidate_rows:
         await tg.send_text(
-            f"✅ Không có tx {acc['currency']} nào chưa map account."
-            f" `{slug}` không cần backfill."
+            _tr("accounts.cmd_accounts_assign.3", v=acc['currency'], slug=slug)
         )
         return
 
@@ -665,15 +673,11 @@ async def _cmd_accounts_assign(slug: str):
     })
 
     msg = (
-        f"🔗 *Bulk assign — `{slug}`* ({acc['currency']}, {acc['type']})\n\n"
-        f"Tx {acc['currency']} chưa map:\n"
-        f"  ⬇️ Vào: +{sh.fmt_amount(total_in, acc['currency'])} ({in_count} tx)\n"
-        f"  ⬆️ Ra:  -{sh.fmt_amount(total_out, acc['currency'])} ({out_count} tx)\n\n"
-        f"*Tổng:* {len(candidate_rows)} tx → gán hết vào `{slug}`?"
+        _tr("accounts.cmd_accounts_assign.4", slug=slug, v=acc['currency'], v2=acc['type'], v3=sh.fmt_amount(total_in, acc['currency']), in_count=in_count, v4=sh.fmt_amount(total_out, acc['currency']), out_count=out_count, v5=len(candidate_rows))
     )
     buttons = [[
         {"text": "✅ Yes, assign all", "callback_data": f"asg_yes_{slug}"},
-        {"text": "❌ Hủy",              "callback_data": "asg_no"},
+        {"text": _tr("accounts.cmd_accounts_assign.5"),              "callback_data": "asg_no"},
     ]]
     await tg.send_with_buttons(msg, buttons)
 
@@ -689,7 +693,7 @@ async def handle_assign_callback(parts: list[str], message_id: int):
 
     if action == "no":
         sh.clear_state(CHAT_ID)
-        await tg.edit_message(message_id, "❌ Đã hủy bulk assign.")
+        await tg.edit_message(message_id, _tr("accounts.handle_assign_callback.1"))
         return
 
     if action != "yes":
@@ -702,7 +706,7 @@ async def handle_assign_callback(parts: list[str], message_id: int):
     if not rows or not slug:
         await tg.edit_message(
             message_id,
-            "⚠️ State đã hết hạn. Chạy `/accounts assign <slug>` lại.",
+            _tr("accounts.handle_assign_callback.2"),
         )
         return
 
@@ -717,8 +721,7 @@ async def handle_assign_callback(parts: list[str], message_id: int):
     sh.clear_state(CHAT_ID)
     await tg.edit_message(
         message_id,
-        f"✅ Đã assign *{len(rows)} tx* → `{slug}`.\n"
-        f"Dùng /report để xem chi tiêu theo account."
+        _tr("accounts.handle_assign_callback.3", v=len(rows), slug=slug)
     )
 
 
@@ -744,25 +747,24 @@ async def cmd_transfer(text: str):
         return
     amount = parse_money(parts[1])
     if amount is None or amount <= 0:
-        await tg.send_text("⚠️ Số tiền không hợp lệ.")
+        await tg.send_text(_tr("accounts.cmd_transfer.1"))
         return
     from_id, to_id = parts[2].strip(), parts[3].strip()
     if from_id == to_id:
-        await tg.send_text("⚠️ from và to phải khác account.")
+        await tg.send_text(_tr("accounts.cmd_transfer.2"))
         return
 
     from_acc = sh.find_account_by_id(from_id)
     to_acc = sh.find_account_by_id(to_id)
     if not from_acc:
-        await tg.send_text(f"⚠️ Tài khoản `{from_id}` không tồn tại. /accounts để xem danh sách.")
+        await tg.send_text(_tr("accounts.cmd_transfer.3", from_id=from_id))
         return
     if not to_acc:
-        await tg.send_text(f"⚠️ Tài khoản `{to_id}` không tồn tại.")
+        await tg.send_text(_tr("accounts.cmd_transfer.4", to_id=to_id))
         return
     if from_acc["currency"] != to_acc["currency"]:
         await tg.send_text(
-            f"⚠️ Loại tiền không khớp: {from_acc['currency']} → {to_acc['currency']}. "
-            f"Bot không tự convert."
+            _tr("accounts.cmd_transfer.5", v=from_acc['currency'], v2=to_acc['currency'])
         )
         return
 
@@ -784,12 +786,7 @@ async def cmd_transfer(text: str):
     to_after = sh.find_account_by_id(to_id)
     cur = from_acc["currency"]
     await tg.send_text(
-        f"✅ *Transfer ghi nhận*\n"
-        f"  {from_acc['name']} → {to_acc['name']}\n"
-        f"  Số tiền: *{sh.fmt_amount(amount, cur)}*\n\n"
-        f"📊 Số dư mới:\n"
-        f"  {from_acc['name']}: {sh.fmt_amount(from_after['running_balance'], cur)}\n"
-        f"  {to_acc['name']}: {sh.fmt_amount(to_after['running_balance'], cur)}"
+        _tr("accounts.cmd_transfer.6", v=from_acc['name'], v2=to_acc['name'], v3=sh.fmt_amount(amount, cur), v4=sh.fmt_amount(from_after['running_balance'], cur), v5=sh.fmt_amount(to_after['running_balance'], cur))
     )
 
 

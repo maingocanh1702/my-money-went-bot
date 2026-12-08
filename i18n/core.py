@@ -31,7 +31,12 @@ def get_lang() -> str:
 
     # Read from sheets state (one-time on cold start)
     import sheets as sh
-    state = sh.get_state(CHAT_ID) or {}
+    try:
+        state = sh.get_state(CHAT_ID) or {}
+    except Exception:
+        # Sheet unreachable (or state tab missing): answer in Vietnamese for
+        # this call and retry the read next time instead of caching a guess.
+        return "vi"
     _lang_cache = state.get("lang", "vi")
     return _lang_cache
 
@@ -65,3 +70,21 @@ def t(key: str, **kwargs) -> str:
     strings = EN if lang == "en" else VI
     template = strings.get(key) or VI.get(key, f"[{key}]")
     return template.format(**kwargs) if kwargs else template
+
+
+class LazyMap:
+    """Dict-like view that resolves i18n keys at read time (so /lang switches apply)."""
+
+    def __init__(self, keys: dict, **fmt):
+        self._keys = keys
+        self._fmt = fmt
+
+    def get(self, name, default=None):
+        key = self._keys.get(name)
+        return t(key, **self._fmt) if key else default
+
+    def __getitem__(self, name):
+        return t(self._keys[name], **self._fmt)
+
+    def __contains__(self, name):
+        return name in self._keys

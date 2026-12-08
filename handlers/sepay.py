@@ -21,6 +21,7 @@ from handlers.accounts import prompt_new_account, prompt_zalo_new_account
 from handlers.zalo_render import render_zalo_logged_summary
 from handlers import zalo_queue as zq
 from handlers import cancel_tx as ctx
+from i18n.core import t as _tr
 
 
 async def _ensure_buckets(month_key: str) -> tuple[list[dict], int]:
@@ -177,44 +178,32 @@ async def _notify_cancellation_applied(row_num, result, amount, currency, descri
     reclaimed = result.get("cashback_reclaimed") or 0
     tail = ""
     if reclaimed:
-        tail = f"\n💳 Thu hồi {sh.fmt_amount(reclaimed, currency)} cashback đã ghi."
+        tail = _tr("sepay.notify_cancellation_applied.1", v=sh.fmt_amount(reclaimed, currency))
     if result.get("cashback_recomputed") is False or result.get("ledger_reapplied") is False:
-        tail += "\n⚠️ _Một phần cập nhật vào Sheet chưa xong — kiểm tra lại /report._"
+        tail += _tr("sepay.notify_cancellation_applied.2")
     text = (
-        f"↩️ *Giao dịch bị huỷ* — ngân hàng đã hoàn tiền.\n"
-        f"`{md_safe(description)}`\n"
-        f"💸 {sh.fmt_amount(amount, currency)} · dòng {row_num}\n\n"
-        f"Đã hoàn lại hạn mức.{tail}"
+        _tr("sepay.notify_cancellation_applied.3", v=md_safe(description), v2=sh.fmt_amount(amount, currency), row_num=row_num, tail=tail)
     )
     try:
         await tg.send_text(text)
     except Exception as e:
         print(f"[cancel] telegram notify failed: {e}")
     await _notify_zalo(
-        f"Giao dịch bị huỷ — ngân hàng đã hoàn tiền.\n"
-        f"{description}\n"
-        f"{sh.fmt_amount(amount, currency)} · dòng {row_num}\n"
-        f"Đã hoàn lại hạn mức."
-        + (f"\nThu hồi {sh.fmt_amount(reclaimed, currency)} cashback." if reclaimed else "")
+        _tr("sepay.notify_cancellation_applied.4", description=description, v=sh.fmt_amount(amount, currency), row_num=row_num)
+        + (_tr("sepay.notify_cancellation_applied.5", v=sh.fmt_amount(reclaimed, currency)) if reclaimed else "")
     )
 
 
 async def _notify_cancellation_unmatched(amount, currency, description) -> None:
     text = (
-        f"↩️ *Ngân hàng báo huỷ một giao dịch*\n"
-        f"`{md_safe(description)}`\n"
-        f"💸 {sh.fmt_amount(amount, currency)}\n\n"
-        f"_Không tìm thấy giao dịch gốc để huỷ. Nếu đây là giao dịch bị từ chối "
-        f"ngay từ đầu thì không có gì phải làm._"
+        _tr("sepay.notify_cancellation_unmatched.1", v=md_safe(description), v2=sh.fmt_amount(amount, currency))
     )
     try:
         await tg.send_text(text)
     except Exception as e:
         print(f"[cancel] telegram notify failed: {e}")
     await _notify_zalo(
-        f"Ngân hàng báo huỷ một giao dịch:\n{description}\n"
-        f"{sh.fmt_amount(amount, currency)}\n"
-        f"Không tìm thấy giao dịch gốc để huỷ."
+        _tr("sepay.notify_cancellation_unmatched.2", description=description, v=sh.fmt_amount(amount, currency))
     )
 
 
@@ -524,19 +513,12 @@ async def _handle_transaction(payload: dict, *, trusted_email: bool,
 
         if created > 0:
             await tg.send_text(
-                f"👋 *Welcome to Financial Tracking Bot!*\n\n"
-                f"Đã tạo sẵn {created} categories để bạn track. "
-                f"Dùng /manage để sửa hoặc thêm category mới. "
-                f"Optional: /allocate để đặt budget cho từng mục.\n\n"
-                f"💡 *Lưu ý:* 'Daily Spending' là 1 category cụ thể cho chi tiêu "
-                f"lặt vặt (café vặt, taxi nhỏ), KHÔNG phải tổng chi tiêu/ngày. "
-                f"Xem chi tiêu tổng theo category bằng /report."
+                _tr("sepay.handle_transaction.1", created=created)
             )
             if ZALO_ENABLED and ZALO_CHAT_ID:
                 try:
                     await messenger.send_text(
-                        f"Chào bạn! Đã tạo sẵn {created} categories.\n"
-                        "Dùng /manage để sửa, /allocate để đặt budget.",
+                        _tr("sepay.handle_transaction.2", created=created),
                         channel="zalo", recipient_id=ZALO_CHAT_ID,
                     )
                 except Exception as e:
@@ -549,9 +531,7 @@ async def _handle_transaction(payload: dict, *, trusted_email: bool,
         # was noise; income categorization (Salary/Refund/Gift breakdown)
         # is out of scope for the tracking goal.
         await tg.send_text(
-            f"💚 *+{sh.fmt_amount(amount, currency)} vừa vào tài khoản!*\n"
-            f"{_account_line_tg(resolved_account_id)}"
-            f"`{md_safe(description)}`"
+            _tr("sepay.handle_transaction.3", v=sh.fmt_amount(amount, currency), v2=_account_line_tg(resolved_account_id), v3=md_safe(description))
         )
 
         # If the user already flagged the matching outgoing leg as a move between
@@ -569,8 +549,7 @@ async def _handle_transaction(payload: dict, *, trusted_email: bool,
         if ZALO_ENABLED and ZALO_CHAT_ID:
             try:
                 await messenger.send_text(
-                    f"+{sh.fmt_amount(amount, currency)} vừa vào tài khoản!\n"
-                    f"{_account_line_plain(resolved_account_id)}{description}",
+                    _tr("sepay.handle_transaction.4", v=sh.fmt_amount(amount, currency), v2=_account_line_plain(resolved_account_id), description=description),
                     channel="zalo",
                     recipient_id=ZALO_CHAT_ID,
                 )
@@ -607,16 +586,12 @@ async def _handle_transaction(payload: dict, *, trusted_email: bool,
 
     if created > 0:
         await tg.send_text(
-            f"👋 *Welcome to Financial Tracking Bot!*\n\n"
-            f"Đã tạo sẵn {created} categories để bạn track. "
-            f"Dùng /manage để sửa hoặc thêm category mới. "
-            f"Optional: /allocate để đặt budget cho từng mục."
+            _tr("sepay.handle_transaction.5", created=created)
         )
         if ZALO_ENABLED and ZALO_CHAT_ID:
             try:
                 await messenger.send_text(
-                    f"Chào bạn! Đã tạo sẵn {created} categories.\n"
-                    "Dùng /manage để sửa, /allocate để đặt budget.",
+                    _tr("sepay.handle_transaction.6", created=created),
                     channel="zalo", recipient_id=ZALO_CHAT_ID,
                 )
             except Exception as e:
@@ -647,14 +622,12 @@ async def _handle_transaction(payload: dict, *, trusted_email: bool,
             # Keyword matched but category was deleted — notify user
             old_name = sh.bucket_label(matched["bucket_id"]) or matched["bucket_id"]
             await tg.send_text(
-                f"⚠️ Keyword `{matched['keyword']}` match → *{old_name}* "
-                f"nhưng category đã bị xoá. Vui lòng chọn lại:"
+                _tr("sepay.handle_transaction.7", v=matched['keyword'], old_name=old_name)
             )
             if ZALO_ENABLED and ZALO_CHAT_ID:
                 try:
                     await messenger.send_text(
-                        f"Keyword '{matched['keyword']}' match → {old_name} "
-                        "nhưng category đã bị xoá. Chọn lại bên dưới.",
+                        _tr("sepay.handle_transaction.8", v=matched['keyword'], old_name=old_name),
                         channel="zalo", recipient_id=ZALO_CHAT_ID,
                     )
                 except Exception as e:
@@ -707,14 +680,11 @@ async def _handle_transaction(payload: dict, *, trusted_email: bool,
         if row_num not in already:
             pending.append(queue_item)
         sh.set_state(CHAT_ID, {**existing_state, "pending_tx_queue": pending})
-        hint = ("Chọn xong giao dịch hiện tại là mình hỏi tiếp."
+        hint = (_tr("sepay.handle_transaction.9")
                 if existing_step in _REPLACEABLE_STEPS
-                else "Hoàn tất thao tác hiện tại rồi dùng /pending để phân loại.")
+                else _tr("sepay.handle_transaction.10"))
         await tg.send_text(
-            f"💸 *-{sh.fmt_amount(amount, currency)}*\n"
-            f"{_account_line_tg(resolved_account_id)}"
-            f"`{md_safe(description)}`\n\n"
-            f"📌 _Giao dịch đã ghi nhận. {hint}_"
+            _tr("sepay.handle_transaction.11", v=sh.fmt_amount(amount, currency), v2=_account_line_tg(resolved_account_id), v3=md_safe(description), hint=hint)
         )
     else:
         sh.set_state(CHAT_ID, {
@@ -729,10 +699,7 @@ async def _handle_transaction(payload: dict, *, trusted_email: bool,
         })
 
         await tg.send_with_buttons(
-            f"💸 *-{sh.fmt_amount(amount, currency)}*\n"
-            f"{_account_line_tg(resolved_account_id)}"
-            f"`{md_safe(description)}`\n\n"
-            f"Khoản này thuộc mục nào? 🤔",
+            _tr("sepay.handle_transaction.12", v=sh.fmt_amount(amount, currency), v2=_account_line_tg(resolved_account_id), v3=md_safe(description)),
             buttons,
         )
 
@@ -761,11 +728,7 @@ async def _handle_transaction(payload: dict, *, trusted_email: bool,
                     queue.append(item)
                     sh.set_state(zalo_state_key, {**existing, "queue": queue})
                 await messenger.send_text(
-                    f"Có thêm giao dịch cần phân loại:\n"
-                    f"-{sh.fmt_amount(amount, currency)}\n"
-                    f"{_account_line_plain(resolved_account_id)}"
-                    f"{description}\n\n"
-                    "Mình đã xếp hàng sau giao dịch hiện tại.",
+                    _tr("sepay.handle_transaction.13", v=sh.fmt_amount(amount, currency), v2=_account_line_plain(resolved_account_id), description=description),
                     channel="zalo",
                     recipient_id=ZALO_CHAT_ID,
                 )
@@ -777,18 +740,13 @@ async def _handle_transaction(payload: dict, *, trusted_email: bool,
                 # the durable Zalo queue instead; /pending drains it.
                 zq.park(ZALO_CHAT_ID, item)
                 await messenger.send_text(
-                    f"💸 -{sh.fmt_amount(amount, currency)}\n"
-                    f"{_account_line_plain(resolved_account_id)}"
-                    f"{description}\n\n"
-                    "Giao dịch đã ghi nhận. Hoàn tất thao tác hiện tại rồi "
-                    "gửi /pending để phân loại.",
+                    _tr("sepay.handle_transaction.14", v=sh.fmt_amount(amount, currency), v2=_account_line_plain(resolved_account_id), description=description),
                     channel="zalo",
                     recipient_id=ZALO_CHAT_ID,
                 )
             else:
                 await messenger.send_with_buttons(
-                    f"-{sh.fmt_amount(amount, currency)}\n{_account_line_plain(resolved_account_id)}"
-                    f"{description}\n\nKhoản này thuộc mục nào?",
+                    _tr("sepay.handle_transaction.15", v=sh.fmt_amount(amount, currency), v2=_account_line_plain(resolved_account_id), description=description),
                     buttons,
                     channel="zalo",
                     recipient_id=ZALO_CHAT_ID,
@@ -846,7 +804,7 @@ async def _maybe_notify_cashback(account_id: str, row_num: int):
 
     # Gate activation: standalone celebration (only fires once per cycle)
     if result.get("gate_just_opened"):
-        gate_msg = "🎉 Đã đạt mốc chi tiêu — hoàn tiền kỳ này đã được kích hoạt!"
+        gate_msg = _tr("sepay.maybe_notify_cashback.1")
         await tg.send_text(gate_msg)
         if ZALO_ENABLED and ZALO_CHAT_ID:
             try:
@@ -891,9 +849,7 @@ async def _ask_cashback_learn(account_id: str, row_num: int):
         desc_short = description[:35] + ("…" if len(description) > 35 else "")
 
         msg = (
-            f"💳 *{md_safe(card_name)}* · {md_safe(desc_short)}\n"
-            f"{sh.fmt_amount(amount)} — chưa nhận diện MCC\n\n"
-            f"Chọn nhóm hoàn tiền:"
+            _tr("sepay.ask_cashback_learn.1", v=md_safe(card_name), v2=md_safe(desc_short), v3=sh.fmt_amount(amount))
         )
 
         # Build MCC buttons dynamically from this card's cashback rules
@@ -915,7 +871,7 @@ async def _ask_cashback_learn(account_id: str, row_num: int):
                 row_buf = []
         if row_buf:
             buttons.append(row_buf)
-        buttons.append([{"text": "❌ Không hoàn", "callback_data": f"cb_learn_no_{row_num}"}])
+        buttons.append([{"text": _tr("sepay.ask_cashback_learn.2"), "callback_data": f"cb_learn_no_{row_num}"}])
 
         await tg.send_with_buttons(msg, buttons)
 
@@ -931,9 +887,9 @@ async def _ask_cashback_learn(account_id: str, row_num: int):
                 else:
                     zalo_lines = [
                         f"{card_name} · {desc_short}",
-                        f"{sh.fmt_amount(amount)} — chưa nhận diện MCC",
+                        _tr("sepay.ask_cashback_learn.3", v=sh.fmt_amount(amount)),
                         "",
-                        "Chọn nhóm hoàn tiền:",
+                        _tr("sepay.ask_cashback_learn.4"),
                     ]
                     # ``choices`` is [(mcc, "emoji name"), ...] — the same list the
                     # Telegram buttons were built from. This block used to iterate
@@ -943,8 +899,8 @@ async def _ask_cashback_learn(account_id: str, row_num: int):
                     for i, (mcc, label) in enumerate(choices, 1):
                         zalo_lines.append(f"{i}. {label}")
                         rule_list.append({"mcc": mcc, "name": label})
-                    zalo_lines.append("0. Không hoàn")
-                    zalo_lines.append("\nReply số để chọn")
+                    zalo_lines.append(_tr("sepay.ask_cashback_learn.5"))
+                    zalo_lines.append(_tr("sepay.ask_cashback_learn.6"))
 
                     await messenger.send_text(
                         "\n".join(zalo_lines),
@@ -968,7 +924,8 @@ def _account_name(account_id: str) -> str:
     """Display name of the account a transaction belongs to; a stable fallback
     when it is not known yet (the onboarding prompt that follows asks for it)."""
     acc = sh.find_account_by_id(account_id) if account_id else None
-    return (acc or {}).get("name") or "chưa xác định"
+    from i18n.core import t
+    return (acc or {}).get("name") or t("acct.unknown")
 
 
 def _account_line_tg(account_id: str) -> str:

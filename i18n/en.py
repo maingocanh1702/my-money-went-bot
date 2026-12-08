@@ -321,4 +321,32 @@ STRINGS: dict[str, str] = {
         "recorded them. If you did not spend that much, the `NOTI_SECRET` token may have leaked: "
         "change it on Railway. Tomorrow run `scripts/noti_reprocess.py` to record the real ones."
     ),
+
+    # ── Own-account transfers, account line, /accounts rename ──
+    "xfer.label":           "Transfer between my accounts",
+    "xfer.paired":          "🔁 *{label}*\n{amount}: {from_name} → {to_name}\n_Not counted as income or spending._",
+    "xfer.ambiguous":       "🔁 *{label}* — recorded -{amount}.\n_Several incoming amounts match, so I did not pair it automatically. The incoming amount still counts as income until you fix it._",
+    "xfer.unpaired":        "🔁 *{label}* — recorded -{amount} from {from_name}.\n_No matching incoming amount on another account yet. I will pair it when it arrives._",
+    "xfer.incoming_paired": "🔁 *{label}*\n+{amount}: {from_name} → {to_name}\n_Paired with the outgoing transfer, not counted as income._",
+    "xfer.invalid.cancelled":        "ℹ️ This transaction was cancelled — restore it with /cancel_tx first.",
+    "xfer.invalid.already_internal": "ℹ️ This transaction is already a transfer / card payment.",
+    "xfer.invalid.not_outgoing":     "ℹ️ Only outgoing money can be marked as a transfer between your accounts.",
+    "xfer.invalid.not_found":        "⚠️ Transaction not found.",
+    "xfer.btn_undo":        "↩️ Undo",
+    "xfer.undo_none":       "ℹ️ No transfer to undo.",
+    "xfer.undo_done":       "↩️ Undone: the incoming amount counts as income again.",
+    "xfer.pending_left":    "📌 *{count} transactions* still waiting to be categorized. Use /pending to continue.",
+    "report.cc_pay":        "Card payment",
+    "acct.unknown":         "unknown",
+    "acct.rename.usage":    "Usage: /accounts rename <slug> <new name>\nE.g. /accounts rename bank_6789 Techcombank •••• 6789\nUse /accounts to see slugs.",
+    "acct.rename.too_long": "Name must be 60 characters or fewer. Try again.",
+    "acct.rename.not_found": "Account {slug} does not exist. Use /accounts to see the list.",
+    "acct.rename.done":     "Renamed: {old} → {new}",
+    "acct.rename.hint":     "Use `/accounts rename <slug> <new name>` to change the display name.",
 }
+
+from i18n.en_extra import EXTRA as _EXTRA  # noqa: E402
+STRINGS.update(_EXTRA)
+
+from i18n.en_manual import EXTRA as _MANUAL  # noqa: E402
+STRINGS.update(_MANUAL)

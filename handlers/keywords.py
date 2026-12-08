@@ -21,6 +21,7 @@ from config import CHAT_ID, TIMEZONE
 import sheets as sh
 import telegram_api as tg
 from i18n.core import t
+from i18n.core import t as _tr
 
 
 # ─── Entry point ──────────────────────────────────────────────
@@ -115,12 +116,7 @@ async def _prompt_keyword_input():
     state = sh.get_state(CHAT_ID) or {}
     sh.set_state(CHAT_ID, {**state, "step": "await_keyword_input"})
     await tg.send_text(
-        "✍️ *Nhập keyword*\n\n"
-        "• 1 keyword: `highland`\n"
-        "• Nhiều keyword cách nhau dấu phẩy → tất cả map cùng 1 category:\n"
-        "  `highland, tch, the coffee house, revi`\n\n"
-        "Bot match khi description giao dịch *chứa* keyword "
-        "(không phân biệt hoa/thường, dấu)."
+        _tr("keywords.prompt_keyword_input.1")
     )
 
 
@@ -179,9 +175,9 @@ async def handle_keyword_input(text: str, state: dict):
     conflict_note = ""
     if conflicts:
         conflict_note = (
-            "\n\n⚠️ *Đã có rule:*\n"
+            _tr("keywords.handle_keyword_input.1")
             + "\n".join(conflicts)
-            + "\n_Chọn category mới sẽ ghi đè rule cũ._"
+            + _tr("keywords.handle_keyword_input.2")
         )
     buttons = tg.build_bucket_buttons(buckets, "kw_pick")
     buttons.append([{"text": t("btn.cancel"), "callback_data": "kw_back"}])
@@ -223,10 +219,10 @@ async def _save_rule_with_bucket(bucket_id: str, message_id: int):
     sections: list[str] = []
     if added:
         added_block = "\n".join(f"  • `{k}`" for k in added)
-        sections.append(f"✅ Đã thêm {len(added)} rule → *{bucket_name}*:\n{added_block}")
+        sections.append(_tr("keywords.save_rule_with_bucket.1", v=len(added), bucket_name=bucket_name, added_block=added_block))
     if skipped:
         skipped_block = "\n".join(f"  • `{k}`" for k in skipped)
-        sections.append(f"⚠️ {len(skipped)} rule đã tồn tại sẵn:\n{skipped_block}")
+        sections.append(_tr("keywords.save_rule_with_bucket.2", v=len(skipped), skipped_block=skipped_block))
 
     await tg.edit_message(message_id, "\n\n".join(sections))
     await _show_rule_list()
@@ -261,10 +257,10 @@ async def _exec_delete(row_num: int, message_id: int):
         bucket_name = sh.bucket_label(rule["bucket_id"])
         await tg.edit_message(
             message_id,
-            f"🗑️ Đã xóa: `{rule['keyword']}` → {bucket_name}",
+            _tr("keywords.exec_delete.1", v=rule['keyword'], bucket_name=bucket_name),
         )
     else:
-        await tg.edit_message(message_id, "🗑️ Đã xóa rule.")
+        await tg.edit_message(message_id, _tr("keywords.exec_delete.2"))
     await _show_rule_list()
 
 
@@ -301,7 +297,7 @@ async def _prompt_edit_keyword(row_num: int):
     rules = sh.get_keyword_rules(force_refresh=True)
     rule = next((r for r in rules if r["row_num"] == row_num), None)
     if not rule:
-        await tg.send_text("⚠️ Rule không còn tồn tại.")
+        await tg.send_text(_tr("keywords.prompt_edit_keyword.1"))
         await start_keywords()
         return
 
@@ -311,9 +307,7 @@ async def _prompt_edit_keyword(row_num: int):
         "editing_row": row_num,
     })
     await tg.send_text(
-        f"✏️ Keyword hiện tại: `{rule['keyword']}`\n\n"
-        f"Nhập keyword mới (1 keyword duy nhất). "
-        f"Muốn add nhiều keyword cùng lúc thì xóa rule này và dùng *➕ Thêm rule*."
+        _tr("keywords.prompt_edit_keyword.2", v=rule['keyword'])
     )
 
 
@@ -325,41 +319,40 @@ async def handle_edit_keyword_input(text: str, state: dict):
     """
     raw = (text or "").strip()
     if not raw:
-        await tg.send_text("⚠️ Keyword rỗng. Thử lại hoặc /keywords để hủy.")
+        await tg.send_text(_tr("keywords.handle_edit_keyword_input.1"))
         return
 
     if re.search(r"[,;]", raw):
         await tg.send_text(
-            "⚠️ Chỉ nhận *1 keyword* khi sửa.\n"
-            "Muốn add nhiều keyword 1 lúc → xóa rule này và dùng *➕ Thêm rule*."
+            _tr("keywords.handle_edit_keyword_input.2")
         )
         return
 
     if len(raw) > 60:
-        await tg.send_text("⚠️ Keyword quá dài (>60 ký tự). Thử lại.")
+        await tg.send_text(_tr("keywords.handle_edit_keyword_input.3"))
         return
 
     new_norm = sh._normalize_for_match(raw)
     if not new_norm:
-        await tg.send_text("⚠️ Keyword không hợp lệ. Thử lại.")
+        await tg.send_text(_tr("keywords.handle_edit_keyword_input.4"))
         return
 
     row_num = state.get("editing_row")
     if not row_num:
-        await tg.send_text("⚠️ Hết phiên. Thử /keywords lại.")
+        await tg.send_text(_tr("keywords.handle_edit_keyword_input.5"))
         return
 
     rules = sh.get_keyword_rules(force_refresh=True)
     rule = next((r for r in rules if r["row_num"] == row_num), None)
     if not rule:
-        await tg.send_text("⚠️ Rule không còn tồn tại.")
+        await tg.send_text(_tr("keywords.handle_edit_keyword_input.6"))
         sh.set_state(CHAT_ID, {**state, "step": "keywords", "editing_row": None})
         await start_keywords()
         return
 
     old_keyword = rule["keyword"]
     if new_norm == old_keyword:
-        await tg.send_text("ℹ️ Keyword không đổi.")
+        await tg.send_text(_tr("keywords.handle_edit_keyword_input.7"))
         sh.set_state(CHAT_ID, {**state, "step": "keywords", "editing_row": None})
         await _show_rule_list()
         return
@@ -370,10 +363,10 @@ async def handle_edit_keyword_input(text: str, state: dict):
     if ok:
         bucket_name = sh.bucket_label(rule["bucket_id"])
         await tg.send_text(
-            f"✅ Đã đổi: `{old_keyword}` → `{new_norm}`\n_(category: {bucket_name})_"
+            _tr("keywords.handle_edit_keyword_input.8", old_keyword=old_keyword, new_norm=new_norm, bucket_name=bucket_name)
         )
     else:
-        await tg.send_text("⚠️ Lỗi khi cập nhật rule. Thử lại.")
+        await tg.send_text(_tr("keywords.handle_edit_keyword_input.9"))
     await _show_rule_list()
 
 
@@ -384,7 +377,7 @@ async def _prompt_edit_bucket(row_num: int, message_id: int):
     rules = sh.get_keyword_rules(force_refresh=True)
     rule = next((r for r in rules if r["row_num"] == row_num), None)
     if not rule:
-        await tg.edit_message(message_id, "⚠️ Rule không còn tồn tại.")
+        await tg.edit_message(message_id, _tr("keywords.prompt_edit_bucket.1"))
         await start_keywords()
         return
 
@@ -395,15 +388,13 @@ async def _prompt_edit_bucket(row_num: int, message_id: int):
     if not buckets:
         await tg.edit_message(
             message_id,
-            "⚠️ Chưa có category nào. Dùng /manage để tạo category trước."
+            _tr("keywords.prompt_edit_bucket.2")
         )
         return
 
     current_bucket = sh.bucket_label(rule["bucket_id"])
     msg = (
-        f"🔑 `{rule['keyword']}`\n"
-        f"Hiện tại: *{current_bucket}*\n\n"
-        f"Đổi sang category nào?"
+        _tr("keywords.prompt_edit_bucket.3", v=rule['keyword'], current_bucket=current_bucket)
     )
     await tg.edit_message(message_id, msg)
 
@@ -413,8 +404,8 @@ async def _prompt_edit_bucket(row_num: int, message_id: int):
         for b in buckets
     ]
     rows = [buttons[i:i+2] for i in range(0, len(buttons), 2)]
-    rows.append([{"text": "← Hủy", "callback_data": f"kw_sel_{row_num}"}])
-    await tg.send_with_buttons("Chọn category:", rows)
+    rows.append([{"text": _tr("keywords.prompt_edit_bucket.4"), "callback_data": f"kw_sel_{row_num}"}])
+    await tg.send_with_buttons(_tr("keywords.prompt_edit_bucket.5"), rows)
 
 
 async def _save_edited_bucket(row_num: int, bucket_id: str, message_id: int):
@@ -422,12 +413,12 @@ async def _save_edited_bucket(row_num: int, bucket_id: str, message_id: int):
     rules = sh.get_keyword_rules(force_refresh=True)
     rule = next((r for r in rules if r["row_num"] == row_num), None)
     if not rule:
-        await tg.edit_message(message_id, "⚠️ Rule không còn tồn tại.")
+        await tg.edit_message(message_id, _tr("keywords.save_edited_bucket.1"))
         await start_keywords()
         return
 
     if rule["bucket_id"] == bucket_id:
-        await tg.edit_message(message_id, "ℹ️ Category không đổi.")
+        await tg.edit_message(message_id, _tr("keywords.save_edited_bucket.2"))
         await _show_rule_list()
         return
 
@@ -437,9 +428,8 @@ async def _save_edited_bucket(row_num: int, bucket_id: str, message_id: int):
         new_bucket = sh.bucket_label(bucket_id)
         await tg.edit_message(
             message_id,
-            f"✅ Đã đổi category cho `{rule['keyword']}`:\n"
-            f"{old_bucket} → *{new_bucket}*",
+            _tr("keywords.save_edited_bucket.3", v=rule['keyword'], old_bucket=old_bucket, new_bucket=new_bucket),
         )
     else:
-        await tg.edit_message(message_id, "⚠️ Lỗi khi cập nhật rule.")
+        await tg.edit_message(message_id, _tr("keywords.save_edited_bucket.4"))
     await _show_rule_list()

@@ -27,6 +27,7 @@ import httpx
 from config import ZALO_BOT_TOKEN, ZALO_INLINE_KEYBOARD, ZALO_TEXT_LIMIT
 
 import telegram_api as tg
+from i18n.core import t as _tr
 
 _ZALO_API_BASE = "https://bot-api.zaloplatforms.com"
 _zalo_client = httpx.AsyncClient(timeout=10)
@@ -70,7 +71,7 @@ async def send_with_buttons(
     """
     if channel == "zalo" and recipient_id:
         numbered = _buttons_to_numbered_text(buttons)
-        full_text = _strip_markdown(text) + "\n\n" + numbered + "\n\nReply số để chọn"
+        full_text = _strip_markdown(text) + "\n\n" + numbered + _tr("messenger.send_with_buttons.1")
         # Try inline keyboard — but text already has the numbered list as safety net
         if await _zalo_try_inline_keyboard(recipient_id, full_text, buttons):
             return

@@ -70,6 +70,8 @@ from handlers.zalo_render import render_zalo_logged_summary
 from handlers import zalo_queue as zq
 from handlers import noti_ingest, noti_reprocess
 from handlers.noti_inbox_maintenance import run_noti_inbox_maintenance
+from i18n.core import t as _tr
+from i18n.core import LazyMap as _LazyMap
 
 # The interactive docs enumerate every webhook and trigger route, and spell
 # out how /trigger/* authenticates. A bot moving real money has no use for
@@ -291,7 +293,7 @@ async def _handle_zalo_text(body: dict):
     if not ZALO_CHAT_ID:
         print(f"[zalo] ZALO_CHAT_ID not set. Sender chat_id: {chat_id}")
         await messenger.send_text(
-            "Bot chưa được cấu hình. Vui lòng liên hệ admin.",
+            _tr("main.handle_zalo_text.1"),
             channel="zalo",
             recipient_id=chat_id,
         )
@@ -299,7 +301,7 @@ async def _handle_zalo_text(body: dict):
     if chat_id != ZALO_CHAT_ID:
         print(f"[zalo] rejected non-admin: {chat_id}")
         await messenger.send_text(
-            "Bot này chỉ dành cho admin. Bạn không có quyền truy cập.",
+            _tr("main.handle_zalo_text.2"),
             channel="zalo",
             recipient_id=chat_id,
         )
@@ -320,7 +322,7 @@ async def _handle_zalo_text(body: dict):
             msg = _t("help") + "\n\n" + _t("help.zalo_note")
             parked = zq.parked_count(chat_id)
             if parked:
-                msg += f"\n\nCòn {parked} giao dịch chờ phân loại — gửi /pending."
+                msg += _tr("main.handle_zalo_text.3", parked=parked)
             await messenger.send_text(msg, channel="zalo", recipient_id=chat_id)
             return
 
@@ -424,10 +426,10 @@ async def _handle_zalo_text(body: dict):
             state = sh.get_state(zalo_state_key) or {}
             zq.park_active_picker(chat_id, state)
             sh.clear_state(zalo_state_key)
-            msg = "Đã hủy. Gửi /help để xem danh sách lệnh."
+            msg = _tr("main.handle_zalo_text.4")
             parked = zq.parked_count(chat_id)
             if parked:
-                msg += f"\n\nCòn {parked} giao dịch chờ phân loại — gửi /pending."
+                msg += _tr("main.handle_zalo_text.5", parked=parked)
             await messenger.send_text(msg, channel="zalo", recipient_id=chat_id)
             return
 
@@ -576,8 +578,7 @@ async def _handle_zalo_text(body: dict):
             sh.clear_state(zalo_state_key)
             await _zalo_send(
                 chat_id,
-                f"Đã ghi nhận. Vượt {sh.fmt_amount(overspent)} hôm nay.\n"
-                "Mai là một ngày mới."
+                _tr("main.handle_zalo_text.6", v=sh.fmt_amount(overspent))
             )
             return
 
@@ -590,7 +591,7 @@ async def _handle_zalo_text(body: dict):
                 return
             else:
                 await messenger.send_text(
-                    "Số không hợp lệ. Vui lòng reply bằng số tương ứng với category.",
+                    _tr("main.handle_zalo_text.7"),
                     channel="zalo",
                     recipient_id=chat_id,
                 )
@@ -607,7 +608,7 @@ async def _handle_zalo_text(body: dict):
 
         # Default help
         await messenger.send_text(
-            "Gửi /help để xem danh sách lệnh.",
+            _tr("main.handle_zalo_text.8"),
             channel="zalo",
             recipient_id=chat_id,
         )
@@ -675,7 +676,7 @@ async def _handle_zalo_category_reply(
     if not row_num or not buckets:
         sh.clear_state(state_key)
         await messenger.send_text(
-            "Không có giao dịch nào cần phân loại.",
+            _tr("main.handle_zalo_category_reply.1"),
             channel="zalo",
             recipient_id=sender_id,
         )
@@ -686,7 +687,7 @@ async def _handle_zalo_category_reply(
     except (TypeError, ValueError):
         sh.clear_state(state_key)
         await messenger.send_text(
-            "Không đọc được giao dịch cần phân loại. Mình đã reset lựa chọn Zalo.",
+            _tr("main.handle_zalo_category_reply.2"),
             channel="zalo",
             recipient_id=sender_id,
         )
@@ -695,21 +696,19 @@ async def _handle_zalo_category_reply(
     row = sh.get_transaction_row(row_num)
     if sh.is_confirmed(row):
         parent = row[10] if len(row) > 10 else ""
-        parent_label = sh.bucket_label(parent) if parent else "đã có category"
+        parent_label = sh.bucket_label(parent) if parent else _tr("main.handle_zalo_category_reply.3")
         promoted = await _promote_next_zalo_queue_item(
             sender_id,
             state,
             state_key,
             prefix=(
-                f"Giao dịch này đã được phân loại rồi: {parent_label}.\n"
-                "Mình chuyển sang giao dịch tiếp theo."
+                _tr("main.handle_zalo_category_reply.4", parent_label=parent_label)
             ),
         )
         if not promoted:
             sh.clear_state(state_key)
             await messenger.send_text(
-                f"Giao dịch này đã được phân loại rồi: {parent_label}.\n"
-                "Mình đã bỏ lựa chọn cũ trên Zalo.",
+                _tr("main.handle_zalo_category_reply.5", parent_label=parent_label),
                 channel="zalo",
                 recipient_id=sender_id,
             )
@@ -718,13 +717,12 @@ async def _handle_zalo_category_reply(
     # 0 = create new category
     if number == 0:
         sh.set_state(state_key, {**state, "step": "await_zalo_new_cat_name"})
-        await _zalo_send(sender_id, "Tên category mới? (VD: Gaming, Travel)")
+        await _zalo_send(sender_id, _tr("main.handle_zalo_category_reply.6"))
         return
 
     if number < 1 or number > len(buckets):
         await messenger.send_text(
-            f"Số không hợp lệ (1-{len(buckets)} hoặc 0 = tạo mới). Chọn lại:\n\n"
-            f"{_format_zalo_bucket_options(buckets)}",
+            _tr("main.handle_zalo_category_reply.7", v=len(buckets), v2=_format_zalo_bucket_options(buckets)),
             channel="zalo",
             recipient_id=sender_id,
         )
@@ -743,7 +741,7 @@ async def _handle_zalo_category_reply(
     # {"id": "new"} in the buckets list. Route to new-category flow.
     if bucket_id == "new":
         sh.set_state(state_key, {**state, "step": "await_zalo_new_cat_name"})
-        await _zalo_send(sender_id, "Tên category mới? (VD: Gaming, Travel)")
+        await _zalo_send(sender_id, _tr("main.handle_zalo_category_reply.8"))
         return
 
     subs = sh.get_sub_categories(bucket_id)
@@ -756,7 +754,7 @@ async def _handle_zalo_category_reply(
             "parent_category": bucket_id,
             "sub_options": sub_options,
         })
-        lines = [f"{selected['name']} — chọn sub-category:"]
+        lines = [_tr("main.handle_zalo_category_reply.9", v=selected['name'])]
         for i, sub in enumerate(sub_options, 1):
             lines.append(f"{i}. {sub['label']}")
         await _zalo_send(sender_id, "\n".join(lines))
@@ -777,17 +775,17 @@ async def _handle_zalo_sub_reply(
 ):
     sub_options = state.get("sub_options") if isinstance(state.get("sub_options"), list) else []
     if not text.isdigit():
-        await _zalo_send(sender_id, f"Reply bằng số (1-{len(sub_options)}).")
+        await _zalo_send(sender_id, _tr("main.handle_zalo_sub_reply.1", v=len(sub_options)))
         return
     idx = int(text) - 1
     if idx < 0 or idx >= len(sub_options):
-        await _zalo_send(sender_id, f"Số không hợp lệ (1-{len(sub_options)}).")
+        await _zalo_send(sender_id, _tr("main.handle_zalo_sub_reply.2", v=len(sub_options)))
         return
 
     selected = sub_options[idx]
     if selected["key"] == "other":
         sh.set_state(state_key, {**state, "step": "await_zalo_freetext_sub"})
-        await _zalo_send(sender_id, "Sub-category này là gì? Gõ tên ngắn gọn.")
+        await _zalo_send(sender_id, _tr("main.handle_zalo_sub_reply.3"))
         return
 
     row_num = int(state["row_num"])
@@ -808,7 +806,7 @@ async def _handle_zalo_freetext_sub(
 ):
     label = text.strip()
     if not label:
-        await _zalo_send(sender_id, "Tên sub-category không được trống.")
+        await _zalo_send(sender_id, _tr("main.handle_zalo_freetext_sub.1"))
         return
     row_num = int(state["row_num"])
     parent = state.get("parent_category") or sh.get_parent_from_sheet(row_num)
@@ -829,11 +827,11 @@ async def _handle_zalo_new_cat_name(
 ):
     name = text.strip()
     if not name or len(name) > 40:
-        await _zalo_send(sender_id, "Tên category không hợp lệ (1-40 ký tự).")
+        await _zalo_send(sender_id, _tr("main.handle_zalo_new_cat_name.1"))
         return
     bucket_id = _zalo_slugify_label(name)
     if bucket_id in ("new", "skip", "xfer"):
-        await _zalo_send(sender_id, "Tên này trùng từ khóa hệ thống. Nhập tên khác.")
+        await _zalo_send(sender_id, _tr("main.handle_zalo_new_cat_name.2"))
         return
 
     from datetime import datetime
@@ -843,7 +841,7 @@ async def _handle_zalo_new_cat_name(
     month_key = sh.fmt_month(datetime.now(tz))
     existing = sh.get_active_buckets(month_key, force_refresh=True)
     if any(b["id"] == bucket_id for b in existing):
-        await _zalo_send(sender_id, f"{name} đã tồn tại. Nhập tên khác.")
+        await _zalo_send(sender_id, _tr("main.handle_zalo_new_cat_name.3", name=name))
         return
 
     sh.write_budget_row(month_key, {"id": bucket_id, "name": name, "allocated": 0, "daily_cap": None})
@@ -912,7 +910,7 @@ async def _zalo_finalize_transaction(
     # stored under a separate state key, so they survived this whole flow).
     parked = zq.parked_count(sender_id)
     if parked:
-        summary += f"\n\n📌 Còn {parked} giao dịch chờ phân loại — gửi /pending."
+        summary += _tr("main.zalo_finalize_transaction.1", parked=parked)
     await _zalo_send(sender_id, summary)
 
     # ── Keyword learn suggestion (mirrors Telegram transaction._finalize) ──
@@ -931,9 +929,7 @@ async def _zalo_finalize_transaction(
                 sub_info = f" · {sub_label}" if sub_label else ""
                 await _zalo_send(
                     sender_id,
-                    f"Rule '{existing_rule['keyword']}' hiện trỏ → {old_cat}.\n"
-                    f"Đổi thành → {new_cat}{sub_info}?\n"
-                    "Reply Y để đổi, bất kỳ để giữ."
+                    _tr("main.zalo_finalize_transaction.2", v=existing_rule['keyword'], old_cat=old_cat, new_cat=new_cat, sub_info=sub_info)
                 )
                 sh.set_state(state_key, {
                     "step": "await_zalo_kw_learn",
@@ -951,8 +947,7 @@ async def _zalo_finalize_transaction(
                     sub_info = f" · {sub_label}" if sub_label else ""
                     await _zalo_send(
                         sender_id,
-                        f"Tạo rule '{suggested_kw}' → {cat_name}{sub_info} cho lần sau?\n"
-                        "Reply Y để tạo, bất kỳ để bỏ qua."
+                        _tr("main.zalo_finalize_transaction.3", suggested_kw=suggested_kw, cat_name=cat_name, sub_info=sub_info)
                     )
                     sh.set_state(state_key, {
                         "step": "await_zalo_kw_learn",
@@ -986,7 +981,7 @@ async def _zalo_finalize_transfer(
     sh.clear_state(state_key)
     parked = zq.parked_count(sender_id)
     if parked:
-        summary += f"\n\n📌 Còn {parked} giao dịch chờ phân loại — gửi /pending."
+        summary += _tr("main.zalo_finalize_transfer.1", parked=parked)
     await _zalo_send(sender_id, summary)
 
 
@@ -1022,12 +1017,7 @@ async def _promote_next_zalo_queue_item(
         next_description = next_item.get("description", "")
         next_buckets = next_item.get("buckets", [])
         await messenger.send_text(
-            f"{prefix}\n\n"
-            f"Giao dịch tiếp theo:\n"
-            f"💸 -{sh.fmt_amount(next_amount, next_currency)}\n"
-            f"{next_description}\n\n"
-            f"Khoản này thuộc mục nào?\n\n"
-            f"{_format_zalo_bucket_options(next_buckets)}",
+            _tr("main.promote_next_zalo_queue_item.1", prefix=prefix, v=sh.fmt_amount(next_amount, next_currency), next_description=next_description, v2=_format_zalo_bucket_options(next_buckets)),
             channel="zalo",
             recipient_id=sender_id,
         )
@@ -1038,7 +1028,7 @@ async def _promote_next_zalo_queue_item(
 
 def _format_zalo_bucket_options(buckets: list[dict]) -> str:
     lines = [f"{i + 1}. {b['name']}" for i, b in enumerate(buckets)]
-    lines.append("0. Tạo mục mới")
+    lines.append(_tr("main.format_zalo_bucket_options.1"))
     return "\n".join(lines)
 
 # ─── Zalo: cashback MCC learn ────────────────────────────────
@@ -1054,7 +1044,7 @@ async def _zalo_handle_cb_learn_mcc(chat_id: str, text: str, state: dict, state_
     rules = state.get("rules") or []
 
     if not text.isdigit():
-        await _zalo_send(chat_id, "Reply bằng số (0 = không hoàn, 1-N = chọn nhóm).")
+        await _zalo_send(chat_id, _tr("main.zalo_handle_cb_learn_mcc.1"))
         return
 
     choice = int(text)
@@ -1068,17 +1058,17 @@ async def _zalo_handle_cb_learn_mcc(chat_id: str, text: str, state: dict, state_
             keyword = sh.extract_keyword_from_description(description)
             if keyword:
                 sh.add_mcc_exclusion(keyword, notes=f"declined from tx row {row_num}")
-                await _zalo_send(chat_id, f"OK, '{keyword}' sẽ không hỏi lại.")
+                await _zalo_send(chat_id, _tr("main.zalo_handle_cb_learn_mcc.2", keyword=keyword))
             else:
-                await _zalo_send(chat_id, "OK, đã bỏ qua.")
+                await _zalo_send(chat_id, _tr("main.zalo_handle_cb_learn_mcc.3"))
         except Exception as e:
             print(f"[zalo] cb learn exclude error: {e}")
-            await _zalo_send(chat_id, "OK, đã bỏ qua.")
+            await _zalo_send(chat_id, _tr("main.zalo_handle_cb_learn_mcc.4"))
         return
 
     # 1..N = pick MCC
     if choice < 1 or choice > len(rules):
-        await _zalo_send(chat_id, f"Số không hợp lệ. Chọn 0-{len(rules)}.")
+        await _zalo_send(chat_id, _tr("main.zalo_handle_cb_learn_mcc.5", v=len(rules)))
         return
 
     picked = rules[choice - 1]
@@ -1091,7 +1081,7 @@ async def _zalo_handle_cb_learn_mcc(chat_id: str, text: str, state: dict, state_
         description = tx_row[5] if len(tx_row) > 5 else ""
         keyword = sh.extract_keyword_from_description(description)
         if not keyword:
-            await _zalo_send(chat_id, "Không tìm được keyword để lưu. Đã bỏ qua.")
+            await _zalo_send(chat_id, _tr("main.zalo_handle_cb_learn_mcc.6"))
             return
 
         added = sh.add_mcc_map(
@@ -1106,16 +1096,16 @@ async def _zalo_handle_cb_learn_mcc(chat_id: str, text: str, state: dict, state_
         except Exception:
             cb_total = 0
 
-        status = "Đã có" if not added else "Đã lưu"
+        status = _tr("main.zalo_handle_cb_learn_mcc.7") if not added else _tr("main.zalo_handle_cb_learn_mcc.8")
         msg = f"{status} '{keyword}' → {mcc_name} ({mcc_code})"
         if cb_total > 0:
-            msg += f"\n+{sh.fmt_amount(cb_total)} hoàn tiền"
+            msg += _tr("main.zalo_handle_cb_learn_mcc.9", v=sh.fmt_amount(cb_total))
         else:
-            msg += "\nLần sau tự nhận diện."
+            msg += _tr("main.zalo_handle_cb_learn_mcc.10")
         await _zalo_send(chat_id, msg)
     except Exception as e:
         print(f"[zalo] cb learn apply error: {e}")
-        await _zalo_send(chat_id, f"Lỗi: {e}")
+        await _zalo_send(chat_id, _tr("main.zalo_handle_cb_learn_mcc.11", e=e))
 
 
 # ─── Zalo: keyword learn suggestion ──────────────────────────
@@ -1136,7 +1126,7 @@ async def _zalo_handle_kw_learn(chat_id: str, text: str, state: dict, state_key:
     sh.clear_state(state_key)
 
     if answer not in ("y", "yes", "1", "có", "ok"):
-        await _zalo_send(chat_id, "OK, giữ nguyên.")
+        await _zalo_send(chat_id, _tr("main.zalo_handle_kw_learn.1"))
         return
 
     try:
@@ -1149,18 +1139,18 @@ async def _zalo_handle_kw_learn(chat_id: str, text: str, state: dict, state_key:
             )
             if existing and existing.get("row_num"):
                 sh.update_keyword_rule(existing["row_num"], bucket_id=bucket_id, sub_label=sub_label)
-                await _zalo_send(chat_id, f"Rule '{existing['keyword']}' đã đổi → {cat_name}{sub_info}")
+                await _zalo_send(chat_id, _tr("main.zalo_handle_kw_learn.2", v=existing['keyword'], cat_name=cat_name, sub_info=sub_info))
             else:
-                await _zalo_send(chat_id, "Không tìm thấy rule cũ.")
+                await _zalo_send(chat_id, _tr("main.zalo_handle_kw_learn.3"))
         else:
             added = sh.add_keyword_rule(keyword, bucket_id, sub_label)
             if added:
-                await _zalo_send(chat_id, f"Rule mới: '{keyword}' → {cat_name}{sub_info}")
+                await _zalo_send(chat_id, _tr("main.zalo_handle_kw_learn.4", keyword=keyword, cat_name=cat_name, sub_info=sub_info))
             else:
-                await _zalo_send(chat_id, f"Rule '{keyword}' → {cat_name} đã tồn tại.")
+                await _zalo_send(chat_id, _tr("main.zalo_handle_kw_learn.5", keyword=keyword, cat_name=cat_name))
     except Exception as e:
         print(f"[zalo] kw learn error: {e}")
-        await _zalo_send(chat_id, f"Lỗi: {e}")
+        await _zalo_send(chat_id, _tr("main.zalo_handle_kw_learn.6", e=e))
 
 
 # ─── Zalo: /lang ──────────────────────────────────────────────
@@ -1176,13 +1166,12 @@ async def _zalo_cmd_lang(chat_id: str, text: str):
     if len(parts) >= 2 and parts[1].lower() in ("vi", "en"):
         lang = parts[1].lower()
         set_lang(lang)
-        await _zalo_send(chat_id, f"Đã chuyển sang {lang_names[lang]}.")
+        await _zalo_send(chat_id, _tr("main.zalo_cmd_lang.1", v=lang_names[lang]))
     else:
         current = get_lang()
         await _zalo_send(
             chat_id,
-            f"Ngôn ngữ hiện tại: {lang_names.get(current, current)}\n\n"
-            "Đổi: /lang vi hoặc /lang en"
+            _tr("main.zalo_cmd_lang.2", v=lang_names.get(current, current))
         )
 
 
@@ -1206,24 +1195,19 @@ async def _zalo_cmd_today(chat_id: str):
 
     if not daily_bkt or not daily_bkt.get("daily_cap"):
         msg = (
-            f"Daily spending — {now.strftime('%b %d')}\n\n"
-            f"Đã tiêu: {sh.fmt_amount(day['spent'])}\n\n"
-            "Chưa set daily limit. Bật: /manage → Daily Spending → 5 (Daily cap)."
+            _tr("main.zalo_cmd_today.1", v=now.strftime('%b %d'), v2=sh.fmt_amount(day['spent']))
         )
     else:
         pct = sh.calc_pct(day["spent"], day["cap"])
         msg = (
-            f"Daily spending — {now.strftime('%b %d')}\n\n"
-            f"{sh.make_bar(pct)} {pct}%\n"
-            f"Đã tiêu: {sh.fmt_amount(day['spent'])} / {sh.fmt_amount(day['cap'])}\n"
-            f"Còn lại: {sh.fmt_amount(day['remaining'])}\n"
+            _tr("main.zalo_cmd_today.2", v=now.strftime('%b %d'), v2=sh.make_bar(pct), pct=pct, v3=sh.fmt_amount(day['spent']), v4=sh.fmt_amount(day['cap']), v5=sh.fmt_amount(day['remaining']))
         )
         if pct >= 100:
-            msg += "\nVượt giới hạn ngày."
+            msg += _tr("main.zalo_cmd_today.3")
         elif pct >= 80:
-            msg += f"\nCòn {sh.fmt_amount(day['remaining'])} hôm nay."
+            msg += _tr("main.zalo_cmd_today.4", v=sh.fmt_amount(day['remaining']))
         elif day["spent"] == 0:
-            msg += "\nHôm nay chưa tiêu gì."
+            msg += _tr("main.zalo_cmd_today.5")
 
     await messenger.send_text(msg, channel="zalo", recipient_id=chat_id)
 
@@ -1249,13 +1233,7 @@ async def _zalo_cmd_report(chat_id: str, text: str, state_key: str):
     msg += messenger._strip_markdown(render_cashback_section(period_code))
 
     msg += (
-        "\n\nĐổi kỳ: reply số\n"
-        "1. Tuần\n"
-        "2. Tháng\n"
-        "3. Quý\n"
-        "4. Năm\n"
-        "5. Xem theo Account\n"
-        "- /cancel để thoát"
+        _tr("main.zalo_cmd_report.1")
     )
 
     sh.set_state(state_key, {"step": "zalo_report_menu", "period": period_code, "lens": "c"})
@@ -1279,7 +1257,7 @@ async def _zalo_report_handle_menu(chat_id: str, text: str, state: dict, state_k
         # Toggle lens
         current_lens = "a" if current_lens == "c" else "c"
     else:
-        await messenger.send_text("Reply 1-5 hoặc /cancel.", channel="zalo", recipient_id=chat_id)
+        await messenger.send_text(_tr("main.zalo_report_handle_menu.1"), channel="zalo", recipient_id=chat_id)
         return
 
     data = _scan_period(current_period)
@@ -1292,13 +1270,7 @@ async def _zalo_report_handle_menu(chat_id: str, text: str, state: dict, state_k
     lens_label = "Account" if current_lens == "a" else "Category"
     toggle_label = "Category" if current_lens == "a" else "Account"
     msg += (
-        "\n\nĐổi kỳ: reply số\n"
-        "1. Tuần\n"
-        "2. Tháng\n"
-        "3. Quý\n"
-        "4. Năm\n"
-        f"5. Xem theo {toggle_label}\n"
-        "- /cancel để thoát"
+        _tr("main.zalo_report_handle_menu.2", toggle_label=toggle_label)
     )
 
     sh.set_state(state_key, {"step": "zalo_report_menu", "period": current_period, "lens": current_lens})
@@ -1315,18 +1287,18 @@ async def _zalo_handle_account_setup_action(
     state_key: str,
 ):
     if not setup_key:
-        await _zalo_send(chat_id, "Thiếu setup key. Reply dạng: setup <key> hoặc skip <key>.")
+        await _zalo_send(chat_id, _tr("main.zalo_handle_account_setup_action.1"))
         return
 
     entry = sh.get_pending_by_setup_key(setup_key)
     if not entry:
-        await _zalo_send(chat_id, "Phiên setup đã hết hạn hoặc đã hoàn tất. Đợi tx mới hoặc dùng /accounts add.")
+        await _zalo_send(chat_id, _tr("main.zalo_handle_account_setup_action.2"))
         return
 
     if action == "skip":
         sh.mark_pending_skipped(setup_key)
         sh.clear_state(state_key)
-        await _zalo_send(chat_id, "Đã skip. Giao dịch vẫn được ghi nhưng không gắn account/card.")
+        await _zalo_send(chat_id, _tr("main.zalo_handle_account_setup_action.3"))
         return
 
     sh.set_state(state_key, {
@@ -1339,9 +1311,7 @@ async def _zalo_handle_account_setup_action(
     })
     await _zalo_send(
         chat_id,
-        f"Setup account/card mới — {entry['identifier']}\n\n"
-        "Nhập tên hiển thị:\n"
-        "(VD: Ngân hàng chính, Cake Visa 8421)",
+        _tr("main.zalo_handle_account_setup_action.4", v=entry['identifier']),
     )
 
 
@@ -1367,9 +1337,7 @@ async def _zalo_cmd_accounts(chat_id: str, text: str, state_key: str):
             "pending_account": {},
         })
         await messenger.send_text(
-            "Setup account mới\n\n"
-            "Nhập tên hiển thị:\n"
-            "(VD: Ngân hàng chính, Cake Visa 8421)",
+            _tr("main.zalo_cmd_accounts.1"),
             channel="zalo", recipient_id=chat_id,
         )
         return
@@ -1379,12 +1347,20 @@ async def _zalo_cmd_accounts(chat_id: str, text: str, state_key: str):
         await _zalo_cmd_accounts_assign(chat_id, slug, state_key)
         return
 
+    if sub == "rename":
+        from handlers.accounts import apply_rename
+        _ok, reply = apply_rename(parts)
+        await messenger.send_text(reply, channel="zalo", recipient_id=chat_id)
+        return
+
     # Default: list
     lines = _account_list_lines()
-    msg = "Accounts đã setup\n\n" + "\n\n".join(lines)
+    msg = _tr("main.zalo_cmd_accounts.2") + "\n\n".join(lines)
     msg = messenger._strip_markdown(msg)
-    msg += "\n\nDùng /accounts add để thêm account mới."
-    msg += "\nDùng /accounts assign <slug> để gán tx lịch sử chưa map."
+    msg += _tr("main.zalo_cmd_accounts.3")
+    msg += _tr("main.zalo_cmd_accounts.4")
+    from i18n.core import t as _t_i18n
+    msg += "\n" + _t_i18n("acct.rename.hint").replace("`", "")
     await messenger.send_text(msg, channel="zalo", recipient_id=chat_id)
 
 
@@ -1397,7 +1373,7 @@ async def _zalo_accounts_handle_name(
     name = text.strip()
     if not (1 <= len(name) <= 60):
         await messenger.send_text(
-            "Tên 1-60 ký tự. Thử lại.",
+            _tr("main.zalo_accounts_handle_name.1"),
             channel="zalo", recipient_id=chat_id,
         )
         return
@@ -1408,7 +1384,7 @@ async def _zalo_accounts_handle_name(
     existing = sh.find_account_by_id(slug)
     if existing and not state.get("pending_source_key"):
         await messenger.send_text(
-            f"Account {slug} đã tồn tại! Thử tên khác.",
+            _tr("main.zalo_accounts_handle_name.2", slug=slug),
             channel="zalo", recipient_id=chat_id,
         )
         return
@@ -1421,12 +1397,7 @@ async def _zalo_accounts_handle_name(
         "pending_account": {"name": name, "id": slug},
     })
     await messenger.send_text(
-        f"Tên: {name} (slug: {slug})\n\n"
-        "Chọn loại tài khoản:\n"
-        "1. Bank\n"
-        "2. Debit\n"
-        "3. Cash\n"
-        "4. Credit card",
+        _tr("main.zalo_accounts_handle_name.3", name=name, slug=slug),
         channel="zalo", recipient_id=chat_id,
     )
 
@@ -1439,7 +1410,7 @@ async def _zalo_accounts_handle_type(
     acc_type = type_map.get(text.strip())
     if not acc_type:
         await messenger.send_text(
-            "Reply 1, 2, 3 hoặc 4.",
+            _tr("main.zalo_accounts_handle_type.1"),
             channel="zalo", recipient_id=chat_id,
         )
         return
@@ -1460,8 +1431,7 @@ async def _zalo_accounts_handle_type(
         })
         await _zalo_send(
             chat_id,
-            "Hạn mức thẻ tín dụng (VND)?\n"
-            "Vd: 30000000",
+            _tr("main.zalo_accounts_handle_type.2"),
         )
         return
 
@@ -1476,7 +1446,7 @@ async def _zalo_accounts_handle_credit_limit(
 ):
     val = parse_money(text)
     if val is None or val <= 0:
-        await _zalo_send(chat_id, "Hạn mức phải là số dương. Thử lại.")
+        await _zalo_send(chat_id, _tr("main.zalo_accounts_handle_credit_limit.1"))
         return
     pending = dict(state.get("pending_account") or {})
     pending["credit_limit"] = val
@@ -1487,8 +1457,7 @@ async def _zalo_accounts_handle_credit_limit(
     })
     await _zalo_send(
         chat_id,
-        "Dư nợ hiện tại trên thẻ (VND)?\n"
-        "Nhập 0 nếu chưa dùng hoặc đã trả hết.",
+        _tr("main.zalo_accounts_handle_credit_limit.2"),
     )
 
 
@@ -1497,14 +1466,14 @@ async def _zalo_accounts_handle_credit_outstanding(
 ):
     val = parse_money(text)
     if val is None or val < 0:
-        await _zalo_send(chat_id, "Dư nợ phải >= 0. Thử lại.")
+        await _zalo_send(chat_id, _tr("main.zalo_accounts_handle_credit_outstanding.1"))
         return
     pending = dict(state.get("pending_account") or {})
     limit = float(pending.get("credit_limit") or 0)
     if val > limit:
         await _zalo_send(
             chat_id,
-            f"Dư nợ {sh.fmt_amount(val)} lớn hơn hạn mức {sh.fmt_amount(limit)}. Kiểm tra lại.",
+            _tr("main.zalo_accounts_handle_credit_outstanding.2", v=sh.fmt_amount(val), v2=sh.fmt_amount(limit)),
         )
         return
     pending["starting_outstanding"] = val
@@ -1553,7 +1522,7 @@ async def _zalo_commit_account_setup(chat_id: str, state: dict, state_key: str):
 
     if not pending.get("id") or not pending.get("type") or not pending.get("currency"):
         sh.clear_state(state_key)
-        await _zalo_send(chat_id, "Thiếu dữ liệu setup. Gửi /accounts add để thử lại.")
+        await _zalo_send(chat_id, _tr("main.zalo_commit_account_setup.1"))
         return
 
     bind_message: str | None = None
@@ -1562,7 +1531,7 @@ async def _zalo_commit_account_setup(chat_id: str, state: dict, state_key: str):
         existing_by_source = sh.find_account_by_source_key(source_key) if source_key else None
         if existing_by_source:
             account_id = existing_by_source["id"]
-            bind_message = f"Account {account_id} đã có sẵn theo source này — dùng account cũ."
+            bind_message = _tr("main.zalo_commit_account_setup.2", account_id=account_id)
         else:
             ok = sh.add_account(
                 account_id=pending["id"],
@@ -1583,12 +1552,12 @@ async def _zalo_commit_account_setup(chat_id: str, state: dict, state_key: str):
                 if slug_match and source_key:
                     sh.add_source_key_to_account(slug_match["id"], source_key)
                     account_id = slug_match["id"]
-                    bind_message = f"Đã link source {source_key} vào account có sẵn {account_id}."
+                    bind_message = _tr("main.zalo_commit_account_setup.3", source_key=source_key, account_id=account_id)
                 else:
                     sh.clear_state(state_key)
                     await _zalo_send(
                         chat_id,
-                        f"Slug {pending['id']} đã tồn tại. Hủy setup, thử lại với tên khác.",
+                        _tr("main.zalo_commit_account_setup.4", v=pending['id']),
                     )
                     return
 
@@ -1602,14 +1571,12 @@ async def _zalo_commit_account_setup(chat_id: str, state: dict, state_key: str):
         msg = bind_message
     else:
         msg = (
-            f"Account {pending['name']} đã setup\n"
-            f"slug: {account_id}\n"
-            f"type: {pending['type']} · {pending['currency']}"
+            _tr("main.zalo_commit_account_setup.5", v=pending['name'], account_id=account_id, v2=pending['type'], v3=pending['currency'])
         )
         if source_key:
             msg += f"\nsource: {source_key}"
     if backfilled:
-        msg += f"\nĐã backfill {backfilled} tx gần đây."
+        msg += _tr("main.zalo_commit_account_setup.6", backfilled=backfilled)
     await _zalo_send(chat_id, msg)
 
 
@@ -1638,15 +1605,13 @@ async def _zalo_cmd_accounts_assign(chat_id: str, slug: str, state_key: str):
     if not slug:
         await _zalo_send(
             chat_id,
-            "Usage: /accounts assign <slug>\n"
-            "Vd: /accounts assign bank_3456\n\n"
-            "Gán tất cả tx cùng currency chưa map account vào account này.",
+            _tr("main.zalo_cmd_accounts_assign.1"),
         )
         return
 
     acc = sh.find_account_by_id(slug)
     if not acc:
-        await _zalo_send(chat_id, f"Account {slug} không tồn tại. Gửi /accounts để xem list.")
+        await _zalo_send(chat_id, _tr("main.zalo_cmd_accounts_assign.2", slug=slug))
         return
 
     ws = sh._sheet(sh.S.TRANSACTIONS)
@@ -1678,7 +1643,7 @@ async def _zalo_cmd_accounts_assign(chat_id: str, slug: str, state_key: str):
             in_count += 1
 
     if not candidate_rows:
-        await _zalo_send(chat_id, f"Không có tx {acc['currency']} nào chưa map account cho {slug}.")
+        await _zalo_send(chat_id, _tr("main.zalo_cmd_accounts_assign.3", v=acc['currency'], slug=slug))
         return
 
     sh.set_state(state_key, {
@@ -1688,12 +1653,7 @@ async def _zalo_cmd_accounts_assign(chat_id: str, slug: str, state_key: str):
     })
     await _zalo_send(
         chat_id,
-        f"Bulk assign — {slug} ({acc['currency']}, {acc['type']})\n\n"
-        f"Tx chưa map:\n"
-        f"Vào: +{sh.fmt_amount(total_in, acc['currency'])} ({in_count} tx)\n"
-        f"Ra: -{sh.fmt_amount(total_out, acc['currency'])} ({out_count} tx)\n\n"
-        f"Tổng: {len(candidate_rows)} tx → gán hết vào {slug}?\n"
-        'Reply "yes" để xác nhận, hoặc bất kỳ để hủy.',
+        _tr("main.zalo_cmd_accounts_assign.4", slug=slug, v=acc['currency'], v2=acc['type'], v3=sh.fmt_amount(total_in, acc['currency']), in_count=in_count, v4=sh.fmt_amount(total_out, acc['currency']), out_count=out_count, v5=len(candidate_rows)),
     )
 
 
@@ -1702,20 +1662,20 @@ async def _zalo_accounts_handle_assign_confirm(
 ):
     if text.lower() not in ("yes", "y", "co", "có"):
         sh.clear_state(state_key)
-        await _zalo_send(chat_id, "Đã hủy bulk assign.")
+        await _zalo_send(chat_id, _tr("main.zalo_accounts_handle_assign_confirm.1"))
         return
 
     rows: list[int] = state.get("assign_rows") or []
     slug = state.get("assign_slug") or ""
     if not rows or not slug:
         sh.clear_state(state_key)
-        await _zalo_send(chat_id, "State đã hết hạn. Chạy /accounts assign <slug> lại.")
+        await _zalo_send(chat_id, _tr("main.zalo_accounts_handle_assign_confirm.2"))
         return
 
     ws = sh._sheet(sh.S.TRANSACTIONS)
     ws.batch_update([{"range": f"Q{rn}:Q{rn}", "values": [[slug]]} for rn in rows])
     sh.clear_state(state_key)
-    await _zalo_send(chat_id, f"Đã assign {len(rows)} tx → {slug}. Gửi /report để kiểm tra.")
+    await _zalo_send(chat_id, _tr("main.zalo_accounts_handle_assign_confirm.3", v=len(rows), slug=slug))
 
 
 async def _zalo_cmd_recat(chat_id: str, text: str, state_key: str):
@@ -1731,18 +1691,18 @@ async def _zalo_cmd_recat(chat_id: str, text: str, state_key: str):
 
     recent = sh.get_recent_transactions(limit=8)
     if not recent:
-        await _zalo_send(chat_id, "Không có giao dịch nào trong tháng này.")
+        await _zalo_send(chat_id, _tr("main.zalo_cmd_recat.1"))
         return
 
-    lines = ["Re-categorize — chọn giao dịch muốn sửa (reply số):", ""]
+    lines = [_tr("main.zalo_cmd_recat.2"), ""]
     rows: list[int] = []
     for i, tx in enumerate(recent, 1):
         desc = tx["description"][:30] + "…" if len(tx["description"]) > 30 else tx["description"]
-        status = f"→ {tx['bucket_name']}" if tx["bucket_name"] else "(chưa phân loại)"
+        status = f"→ {tx['bucket_name']}" if tx["bucket_name"] else _tr("main.zalo_cmd_recat.3")
         lines.append(f"{i}. -{sh.fmt_amount(tx['amount'], tx['currency'])} {desc} {status}")
         rows.append(tx["row_num"])
     lines.append("")
-    lines.append("- /cancel để thoát")
+    lines.append(_tr("main.zalo_cmd_recat.4"))
 
     sh.set_state(state_key, {"step": "zalo_recat_pick", "recat_rows": rows})
     await _zalo_send(chat_id, "\n".join(lines))
@@ -1751,11 +1711,11 @@ async def _zalo_cmd_recat(chat_id: str, text: str, state_key: str):
 async def _zalo_recat_handle_pick(chat_id: str, text: str, state: dict, state_key: str):
     rows = state.get("recat_rows") or []
     if not text.isdigit():
-        await _zalo_send(chat_id, f"Reply bằng số (1-{len(rows)}) hoặc /cancel.")
+        await _zalo_send(chat_id, _tr("main.zalo_recat_handle_pick.1", v=len(rows)))
         return
     idx = int(text) - 1
     if idx < 0 or idx >= len(rows):
-        await _zalo_send(chat_id, f"Số không hợp lệ (1-{len(rows)}).")
+        await _zalo_send(chat_id, _tr("main.zalo_recat_handle_pick.2", v=len(rows)))
         return
     await _zalo_recat_row(chat_id, int(rows[idx]), state_key)
 
@@ -1778,11 +1738,11 @@ async def _zalo_cancel_tx_page(chat_id: str, offset: int, state_key: str):
     size = ctx.PAGE_SIZE if offset == 0 else ctx.MORE_PAGE_SIZE
     txs = ctx.page(offset=offset, limit=size)
     if not txs:
-        await _zalo_send(chat_id, f"Không có giao dịch nào trong {ctx.MAX_AGE_DAYS} ngày qua.")
+        await _zalo_send(chat_id, _tr("main.zalo_cancel_tx_page.1", MAX_AGE_DAYS=ctx.MAX_AGE_DAYS))
         sh.clear_state(state_key)
         return
 
-    lines = ["Huỷ giao dịch — chọn giao dịch (reply số):", ""]
+    lines = [_tr("main.zalo_cancel_tx_page.2"), ""]
     rows: list[int] = []
     for i, tx in enumerate(txs, 1):
         lines.append(f"{i}. {_ctx_line(tx)}")
@@ -1790,8 +1750,8 @@ async def _zalo_cancel_tx_page(chat_id: str, offset: int, state_key: str):
     lines.append("")
     more = ctx.has_more(offset + len(txs))
     if more:
-        lines.append(f"0. Xem {ctx.MORE_PAGE_SIZE} giao dịch cũ hơn")
-    lines.append("- /cancel để thoát")
+        lines.append(_tr("main.zalo_cancel_tx_page.3", MORE_PAGE_SIZE=ctx.MORE_PAGE_SIZE))
+    lines.append(_tr("main.zalo_cancel_tx_page.4"))
 
     sh.set_state(state_key, {
         "step": "zalo_cancel_tx_pick",
@@ -1806,18 +1766,18 @@ async def _zalo_cancel_tx_handle_pick(chat_id: str, text: str, state: dict, stat
     rows = state.get("cancel_rows") or []
     choice = text.strip()
     if not choice.isdigit():
-        await _zalo_send(chat_id, f"Reply bằng số (1-{len(rows)}) hoặc /cancel.")
+        await _zalo_send(chat_id, _tr("main.zalo_cancel_tx_handle_pick.1", v=len(rows)))
         return
     idx = int(choice)
     if idx == 0:
         if not state.get("cancel_more"):
-            await _zalo_send(chat_id, "Hết giao dịch trong 30 ngày.")
+            await _zalo_send(chat_id, _tr("main.zalo_cancel_tx_handle_pick.2"))
             return
         await _zalo_cancel_tx_page(
             chat_id, int(state.get("cancel_offset") or 0) + len(rows), state_key)
         return
     if idx < 1 or idx > len(rows):
-        await _zalo_send(chat_id, f"Số không hợp lệ (1-{len(rows)}).")
+        await _zalo_send(chat_id, _tr("main.zalo_cancel_tx_handle_pick.3", v=len(rows)))
         return
     await _zalo_cancel_tx_show(chat_id, int(rows[idx - 1]), state_key)
 
@@ -1828,38 +1788,32 @@ async def _zalo_cancel_tx_show(chat_id: str, row_num: int, state_key: str):
 
     if reason == "already":
         info = ctx.describe(row)
-        head = (f"Giao dịch này đã huỷ:\n"
-                f"{_ctx_when(info['date'])} · -{sh.fmt_amount(info['amount'], info['currency'])}\n"
-                f"{info['description']}\n\n")
+        head = (_tr("main.zalo_cancel_tx_show.1", v=_ctx_when(info['date']), v2=sh.fmt_amount(info['amount'], info['currency']), v3=info['description']))
         blocked = ctx._blocking_reason(row)
         if blocked:   # restore would only refuse — say so instead of asking
             sh.clear_state(state_key)
             await _zalo_send(chat_id, head + _CTX_REFUSALS.get(
-                blocked, "Không khôi phục được."))
+                blocked, _tr("main.zalo_cancel_tx_show.2")))
             return
         sh.set_state(state_key, {"step": "zalo_cancel_tx_confirm",
                                  "row_num": row_num, "mode": "restore"})
         await _zalo_send(
-            chat_id, head + "Khôi phục lại? Reply 'co' để khôi phục, gì khác để thôi.")
+            chat_id, head + _tr("main.zalo_cancel_tx_show.3"))
         return
 
     if reason:
         sh.clear_state(state_key)
-        await _zalo_send(chat_id, _CTX_REFUSALS.get(reason, f"Không huỷ được ({reason})."))
+        await _zalo_send(chat_id, _CTX_REFUSALS.get(reason, _tr("main.zalo_cancel_tx_show.4", reason=reason)))
         return
 
     info = ctx.describe(row)
     cb_amount = sh.cashback_total_for_tx(row_num)
-    msg = (f"Huỷ giao dịch này?\n"
-           f"{_ctx_when(info['date'])} · -{sh.fmt_amount(info['amount'], info['currency'])}\n"
-           f"{info['description']}\n\nSẽ hoàn lại:\n"
-           f"- Hạn mức {sh.fmt_amount(info['amount'], info['currency'])}")
+    msg = (_tr("main.zalo_cancel_tx_show.5", v=_ctx_when(info['date']), v2=sh.fmt_amount(info['amount'], info['currency']), v3=info['description']))
     if info["account_id"]:
         msg += f" cho {info['account_id']}"
     if cb_amount > 0:
-        msg += (f"\n- Thu hồi {sh.fmt_amount(cb_amount)} cashback "
-                f"→ trả cap lại cho các giao dịch sau")
-    msg += "\n\nReply 'co' để huỷ, gì khác để thôi."
+        msg += (_tr("main.zalo_cancel_tx_show.6", v=sh.fmt_amount(cb_amount)))
+    msg += _tr("main.zalo_cancel_tx_show.7")
 
     sh.set_state(state_key, {"step": "zalo_cancel_tx_confirm",
                              "row_num": row_num, "mode": "cancel"})
@@ -1873,46 +1827,44 @@ async def _zalo_cancel_tx_handle_confirm(chat_id: str, text: str, state: dict, s
 
     # Mirrors the /cashback delete confirm: accept the accented and bare forms.
     if text.strip().lower() not in ("co", "có", "y", "yes", "ok"):
-        await _zalo_send(chat_id, "Đã thôi, không thay đổi gì.")
+        await _zalo_send(chat_id, _tr("main.zalo_cancel_tx_handle_confirm.1"))
         return
 
     if mode == "restore":
         result = ctx.restore(row_num)
         if not result.get("ok"):
             await _zalo_send(chat_id, _CTX_REFUSALS.get(result.get("reason"),
-                                                        "Không khôi phục được."))
+                                                        _tr("main.zalo_cancel_tx_handle_confirm.2")))
             return
-        msg = (f"Đã khôi phục: -{sh.fmt_amount(result['amount'], result['currency'])} · "
-               f"{result['description']}")
+        msg = (_tr("main.zalo_cancel_tx_handle_confirm.3", v=sh.fmt_amount(result['amount'], result['currency']), v2=result['description']))
         if result.get("cashback_reclaimed", 0) > 0:
-            msg += f"\nCashback tính lại: {sh.fmt_amount(result['cashback_reclaimed'])}."
+            msg += _tr("main.zalo_cancel_tx_handle_confirm.4", v=sh.fmt_amount(result['cashback_reclaimed']))
         msg += _ctx_cashback_warning(result)
         await _zalo_send(chat_id, msg)
         return
 
     result = ctx.cancel(row_num)
     if not result.get("ok"):
-        await _zalo_send(chat_id, _CTX_REFUSALS.get(result.get("reason"), "Không huỷ được."))
+        await _zalo_send(chat_id, _CTX_REFUSALS.get(result.get("reason"), _tr("main.zalo_cancel_tx_handle_confirm.5")))
         return
-    msg = (f"Đã huỷ: -{sh.fmt_amount(result['amount'], result['currency'])} · "
-           f"{result['description']}\nĐã hoàn hạn mức.")
+    msg = (_tr("main.zalo_cancel_tx_handle_confirm.6", v=sh.fmt_amount(result['amount'], result['currency']), v2=result['description']))
     if result.get("cashback_reclaimed", 0) > 0:
-        msg += f" Thu hồi {sh.fmt_amount(result['cashback_reclaimed'])} cashback"
+        msg += _tr("main.zalo_cancel_tx_handle_confirm.7", v=sh.fmt_amount(result['cashback_reclaimed']))
         msg += ("." if result.get("cashback_recomputed") is False
-                else " và tính lại cả kỳ.")
+                else _tr("main.zalo_cancel_tx_handle_confirm.8"))
     msg += _ctx_cashback_warning(result)
-    msg += "\n\nGõ /cancel_tx rồi chọn lại giao dịch này nếu muốn khôi phục."
+    msg += _tr("main.zalo_cancel_tx_handle_confirm.9")
     await _zalo_send(chat_id, msg)
 
 
 async def _zalo_recat_row(chat_id: str, row_num: int, state_key: str):
     """Re-categorize one sheet row via the Zalo numbered picker."""
     if row_num < 2:
-        await _zalo_send(chat_id, f"Không tìm thấy transaction row {row_num}.")
+        await _zalo_send(chat_id, _tr("main.zalo_recat_row.1", row_num=row_num))
         return
     row = sh.get_transaction_row(row_num)
     if not row:
-        await _zalo_send(chat_id, f"Không tìm thấy transaction row {row_num}.")
+        await _zalo_send(chat_id, _tr("main.zalo_recat_row.2", row_num=row_num))
         return
 
     amount = sh._parse_amount(row[7]) if len(row) > 7 else 0
@@ -1920,7 +1872,7 @@ async def _zalo_recat_row(chat_id: str, row_num: int, state_key: str):
     currency = sh.row_currency(row)
     tx_direction = "in" if (row[6] if len(row) > 6 else "") == "Tiền vào" else "out"
     if tx_direction == "in":
-        await _zalo_send(chat_id, "Income hiện không cần category. Không recat.")
+        await _zalo_send(chat_id, _tr("main.zalo_recat_row.3"))
         return
 
     # Transfers & cc payments have their own 2-leg ledger — recategorizing
@@ -1928,13 +1880,13 @@ async def _zalo_recat_row(chat_id: str, row_num: int, state_key: str):
     # Telegram guard).
     ledger_type = (row[17] if len(row) > 17 else "").strip().lower()
     if ledger_type in ("transfer", "cc_payment"):
-        await _zalo_send(chat_id, "Giao dịch chuyển khoản / trả thẻ có ledger riêng — không recat.")
+        await _zalo_send(chat_id, _tr("main.zalo_recat_row.4"))
         return
 
     # A cancelled row is out of the books; recategorizing it would clear
     # Confirmed and walk the user through a flow that changes nothing.
     if sh.is_cancelled(row):
-        await _zalo_send(chat_id, "Giao dịch này đã huỷ — gõ /cancel_tx để khôi phục trước khi sửa phân loại.")
+        await _zalo_send(chat_id, _tr("main.zalo_recat_row.5"))
         return
 
     from datetime import datetime
@@ -1948,7 +1900,7 @@ async def _zalo_recat_row(chat_id: str, row_num: int, state_key: str):
     month_key = row_month or sh.fmt_month(datetime.now(tz))
     buckets = sh.get_active_buckets(month_key, force_refresh=True)
     if not buckets:
-        await _zalo_send(chat_id, f"Không có category active cho tháng {month_key}. Dùng /manage trước.")
+        await _zalo_send(chat_id, _tr("main.zalo_recat_row.6", month_key=month_key))
         return
 
     sh.reset_transaction_row(row_num)
@@ -1960,7 +1912,7 @@ async def _zalo_recat_row(chat_id: str, row_num: int, state_key: str):
 
     bucket_map = [{"id": b["id"], "name": b["name"]} for b in buckets]
     if tx_direction == "out":
-        bucket_map.append({"id": "xfer", "name": tg.TRANSFER_BUTTON_TEXT})
+        bucket_map.append({"id": "xfer", "name": tg.transfer_button_text()})
     sh.set_state(state_key, {
         "step": "await_zalo_parent",
         "row_num": row_num,
@@ -1975,10 +1927,7 @@ async def _zalo_recat_row(chat_id: str, row_num: int, state_key: str):
     })
     await _zalo_send(
         chat_id,
-        f"Re-categorize: -{sh.fmt_amount(amount, currency)}\n"
-        f"{description}\n\n"
-        f"Khoản này thuộc mục nào?\n\n"
-        f"{_format_zalo_bucket_options(bucket_map)}",
+        _tr("main.zalo_recat_row.7", v=sh.fmt_amount(amount, currency), description=description, v2=_format_zalo_bucket_options(bucket_map)),
     )
 
 
@@ -1990,7 +1939,7 @@ async def _zalo_cmd_pending(chat_id: str, state_key: str):
 
     item = zq.pop_next_unconfirmed(chat_id)
     if not item:
-        await _zalo_send(chat_id, "Không có giao dịch nào chờ phân loại.")
+        await _zalo_send(chat_id, _tr("main.zalo_cmd_pending.1"))
         return
 
     tz = pytz.timezone(TIMEZONE)
@@ -1999,14 +1948,14 @@ async def _zalo_cmd_pending(chat_id: str, state_key: str):
     if not buckets:
         # Put the item back so it isn't lost, then point at /manage.
         zq.park(chat_id, item)
-        await _zalo_send(chat_id, "Chưa có category nào. Dùng /manage trước.")
+        await _zalo_send(chat_id, _tr("main.zalo_cmd_pending.2"))
         return
 
     bucket_map = [{"id": b["id"], "name": b["name"]} for b in buckets]
     if item.get("tx_direction", "out") == "out":
-        bucket_map.append({"id": "xfer", "name": tg.TRANSFER_BUTTON_TEXT})
+        bucket_map.append({"id": "xfer", "name": tg.transfer_button_text()})
     remaining = zq.parked_count(chat_id)
-    remaining_note = f"\n📌 Còn {remaining} giao dịch chờ sau giao dịch này.\n" if remaining else ""
+    remaining_note = _tr("main.zalo_cmd_pending.3", remaining=remaining) if remaining else ""
 
     sh.set_state(state_key, {
         "step": "await_zalo_parent",
@@ -2021,10 +1970,7 @@ async def _zalo_cmd_pending(chat_id: str, state_key: str):
     })
     await _zalo_send(
         chat_id,
-        f"💸 -{sh.fmt_amount(item.get('amount', 0), item.get('currency', 'VND'))}\n"
-        f"{item.get('description', '')}\n{remaining_note}\n"
-        f"Khoản này thuộc mục nào?\n\n"
-        f"{_format_zalo_bucket_options(bucket_map)}",
+        _tr("main.zalo_cmd_pending.4", v=sh.fmt_amount(item.get('amount', 0), item.get('currency', 'VND')), v2=item.get('description', ''), remaining_note=remaining_note, v3=_format_zalo_bucket_options(bucket_map)),
     )
 
 
@@ -2062,9 +2008,9 @@ async def _zalo_cmd_manage(chat_id: str, state_key: str):
             lines.append(f"{i}. {b['name']}   tracking")
     lines.append(f"─────────────────────\nTotal: {sh.fmt_amount(total)}")
     lines.append("\nReply:")
-    lines.append('- Số (VD: "3") để sửa category đó')
-    lines.append('- "add" để thêm category mới')
-    lines.append("- /cancel để thoát")
+    lines.append(_tr("main.zalo_cmd_manage.1"))
+    lines.append(_tr("main.zalo_cmd_manage.2"))
+    lines.append(_tr("main.zalo_cmd_manage.3"))
 
     sh.set_state(state_key, {"step": "zalo_manage", "month_key": month_key})
     await messenger.send_text("\n".join(lines), channel="zalo", recipient_id=chat_id)
@@ -2077,7 +2023,7 @@ async def _zalo_manage_handle_menu(chat_id: str, text: str, state: dict, state_k
     if text.lower() == "add":
         sh.set_state(state_key, {**state, "step": "zalo_manage_add_name"})
         await messenger.send_text(
-            "Nhập tên category mới:\n(VD: Gaming, Travel, Food)",
+            _tr("main.zalo_manage_handle_menu.1"),
             channel="zalo", recipient_id=chat_id,
         )
         return
@@ -2100,16 +2046,15 @@ async def _zalo_manage_handle_menu(chat_id: str, text: str, state: dict, state_k
                 )
             else:
                 info = (
-                    f"{name}\n"
-                    f"Mode: Tracking-only\n"
-                    f"Spent: {sh.fmt_amount(bkt_status['spent'])} tháng này"
+                    _tr("main.zalo_manage_handle_menu.2", name=name, v=sh.fmt_amount(bkt_status['spent']))
                 )
 
             from config import DAILY_BUCKET_ID
             is_daily = bucket["id"] == DAILY_BUCKET_ID
             if is_daily:
                 cap = bucket.get("daily_cap")
-                info += f"\nDaily cap: {sh.fmt_amount(cap) + '/ngày' if cap else 'chưa đặt'}"
+                cap_txt = sh.fmt_amount(cap) + _tr("main.zalo_manage_handle_menu.3") if cap else _tr("main.zalo_manage_handle_menu.4")
+                info += f"\nDaily cap: {cap_txt}"
 
             sh.set_state(state_key, {
                 **state,
@@ -2118,26 +2063,22 @@ async def _zalo_manage_handle_menu(chat_id: str, text: str, state: dict, state_k
                 "edit_bucket_name": name,
             })
             menu = (
-                f"{info}\n\nReply:\n"
-                "1. Sửa budget amount\n"
-                "2. Đổi tên\n"
-                "3. Sub-categories\n"
-                "4. Xóa category\n"
+                _tr("main.zalo_manage_handle_menu.5", info=info)
             )
             if is_daily:
-                menu += "5. Daily cap (giới hạn mỗi ngày cho /today)\n"
-            menu += "- /cancel để thoát"
+                menu += _tr("main.zalo_manage_handle_menu.6")
+            menu += _tr("main.zalo_manage_handle_menu.7")
             await messenger.send_text(menu, channel="zalo", recipient_id=chat_id)
             return
         else:
             await messenger.send_text(
-                f"Số không hợp lệ (1-{len(buckets)}).",
+                _tr("main.zalo_manage_handle_menu.8", v=len(buckets)),
                 channel="zalo", recipient_id=chat_id,
             )
             return
 
     await messenger.send_text(
-        'Reply "add" hoặc số thứ tự category.',
+        _tr("main.zalo_manage_handle_menu.9"),
         channel="zalo", recipient_id=chat_id,
     )
 
@@ -2154,14 +2095,13 @@ async def _zalo_manage_handle_bucket_menu(
         current = sh.fmt_amount(bkt_status["allocated"]) if bkt_status["allocated"] > 0 else "tracking"
         sh.set_state(state_key, {**state, "step": "zalo_manage_edit_amount"})
         await messenger.send_text(
-            f"{state.get('edit_bucket_name', '?')} — hiện tại: {current}\n"
-            "Nhập số tiền mới (0 = tracking-only):",
+            _tr("main.zalo_manage_handle_bucket_menu.1", v=state.get('edit_bucket_name', '?'), current=current),
             channel="zalo", recipient_id=chat_id,
         )
     elif text == "2":  # Rename
         sh.set_state(state_key, {**state, "step": "zalo_manage_rename"})
         await messenger.send_text(
-            f"Tên hiện tại: {state.get('edit_bucket_name', '?')}\nNhập tên mới:",
+            _tr("main.zalo_manage_handle_bucket_menu.2", v=state.get('edit_bucket_name', '?')),
             channel="zalo", recipient_id=chat_id,
         )
     elif text == "3":  # Sub-categories
@@ -2171,28 +2111,25 @@ async def _zalo_manage_handle_bucket_menu(
         tx_count = sh.count_bucket_transactions(bucket_id, month_key)
         sh.set_state(state_key, {**state, "step": "zalo_manage_confirm_delete"})
         await messenger.send_text(
-            f"Xóa {name}?\n"
-            f"Bucket này có {tx_count} transactions.\n"
-            f'Reply "yes" để xác nhận, hoặc bất kỳ để hủy.',
+            _tr("main.zalo_manage_handle_bucket_menu.3", name=name, tx_count=tx_count),
             channel="zalo", recipient_id=chat_id,
         )
     elif text == "5":  # Daily cap (daily_spending bucket only)
         from config import DAILY_BUCKET_ID
         if bucket_id != DAILY_BUCKET_ID:
-            await messenger.send_text("Reply 1, 2, 3 hoặc 4.", channel="zalo", recipient_id=chat_id)
+            await messenger.send_text(_tr("main.zalo_manage_handle_bucket_menu.4"), channel="zalo", recipient_id=chat_id)
             return
         buckets = sh.get_active_buckets(month_key, force_refresh=True)
         bucket = next((b for b in buckets if b["id"] == bucket_id), None)
         cap = (bucket or {}).get("daily_cap")
-        current = f"{sh.fmt_amount(cap)}/ngày" if cap else "chưa đặt"
+        current = _tr("main.zalo_manage_handle_bucket_menu.5", v=sh.fmt_amount(cap)) if cap else _tr("main.zalo_manage_handle_bucket_menu.6")
         sh.set_state(state_key, {**state, "step": "zalo_manage_edit_daily_cap"})
         await messenger.send_text(
-            f"{state.get('edit_bucket_name', '?')} — daily cap hiện tại: {current}\n"
-            "Nhập cap mới cho MỖI NGÀY (vd 100k, 150000 — 0 để tắt):",
+            _tr("main.zalo_manage_handle_bucket_menu.7", v=state.get('edit_bucket_name', '?'), current=current),
             channel="zalo", recipient_id=chat_id,
         )
     else:
-        await messenger.send_text("Reply 1, 2, 3, 4 hoặc 5.", channel="zalo", recipient_id=chat_id)
+        await messenger.send_text(_tr("main.zalo_manage_handle_bucket_menu.8"), channel="zalo", recipient_id=chat_id)
 
 
 async def _zalo_manage_show_subs(chat_id: str, state: dict, state_key: str):
@@ -2207,15 +2144,13 @@ async def _zalo_manage_show_subs(chat_id: str, state: dict, state_key: str):
     if not subs:
         await _zalo_send(
             chat_id,
-            f"{name} chưa có sub-category.\n"
-            "Sub-category sẽ được tạo khi phân loại transaction với lựa chọn Other.\n\n"
-            'Reply "back" để quay lại.',
+            _tr("main.zalo_manage_show_subs.1", name=name),
         )
         return
     lines = [f"Sub-categories of {name}\n"]
     for i, sub in enumerate(subs, 1):
         lines.append(f"{i}. {sub['label']}")
-    lines.append('\nReply số để sửa/xóa, hoặc "back" để quay lại.')
+    lines.append(_tr("main.zalo_manage_show_subs.2"))
     await _zalo_send(chat_id, "\n".join(lines))
 
 
@@ -2224,23 +2159,17 @@ async def _zalo_manage_handle_subs(chat_id: str, text: str, state: dict, state_k
         sh.set_state(state_key, {**state, "step": "zalo_manage_bucket_menu"})
         await _zalo_send(
             chat_id,
-            f"{state.get('edit_bucket_name', '?')}\n\n"
-            "Reply:\n"
-            "1. Sửa budget amount\n"
-            "2. Đổi tên\n"
-            "3. Sub-categories\n"
-            "4. Xóa category\n"
-            "- /cancel để thoát",
+            _tr("main.zalo_manage_handle_subs.1", v=state.get('edit_bucket_name', '?')),
         )
         return
 
     subs = state.get("sub_options") if isinstance(state.get("sub_options"), list) else []
     if not text.isdigit():
-        await _zalo_send(chat_id, 'Reply số sub-category hoặc "back".')
+        await _zalo_send(chat_id, _tr("main.zalo_manage_handle_subs.2"))
         return
     idx = int(text) - 1
     if idx < 0 or idx >= len(subs):
-        await _zalo_send(chat_id, f"Số không hợp lệ (1-{len(subs)}).")
+        await _zalo_send(chat_id, _tr("main.zalo_manage_handle_subs.3", v=len(subs)))
         return
     sub = subs[idx]
     sh.set_state(state_key, {
@@ -2251,48 +2180,43 @@ async def _zalo_manage_handle_subs(chat_id: str, text: str, state: dict, state_k
     })
     await _zalo_send(
         chat_id,
-        f"{sub['label']}\n"
-        f"(sub of {state.get('edit_bucket_name', '?')})\n\n"
-        "Reply:\n"
-        "1. Đổi tên\n"
-        "2. Xóa\n"
-        '3. Back',
+        _tr("main.zalo_manage_handle_subs.4", v=sub['label'], v2=state.get('edit_bucket_name', '?')),
     )
 
 
 async def _zalo_manage_handle_sub_menu(chat_id: str, text: str, state: dict, state_key: str):
     if text == "1":
         sh.set_state(state_key, {**state, "step": "zalo_manage_sub_rename"})
-        await _zalo_send(chat_id, f"Tên hiện tại: {state.get('edit_sub_label', '?')}\nNhập tên mới:")
+        await _zalo_send(chat_id, _tr("main.zalo_manage_handle_sub_menu.1", v=state.get('edit_sub_label', '?')))
         return
     if text == "2":
         bucket_id = state.get("edit_bucket_id", "")
         sub_key = state.get("edit_sub_key", "")
         old_label = state.get("edit_sub_label", sub_key)
         if sh.soft_delete_sub_category(bucket_id, sub_key):
-            await _zalo_send(chat_id, f"Đã xóa sub-category: {old_label}")
+            await _zalo_send(chat_id, _tr("main.zalo_manage_handle_sub_menu.2", old_label=old_label))
         else:
-            await _zalo_send(chat_id, "Sub-category không tồn tại.")
+            await _zalo_send(chat_id, _tr("main.zalo_manage_handle_sub_menu.3"))
         await _zalo_manage_show_subs(chat_id, state, state_key)
         return
     if text == "3":
         await _zalo_manage_show_subs(chat_id, state, state_key)
         return
-    await _zalo_send(chat_id, "Reply 1, 2 hoặc 3.")
+    await _zalo_send(chat_id, _tr("main.zalo_manage_handle_sub_menu.4"))
 
 
 async def _zalo_manage_handle_sub_rename(chat_id: str, text: str, state: dict, state_key: str):
     new_label = text.strip()
     if not new_label:
-        await _zalo_send(chat_id, "Tên sub-category không được trống.")
+        await _zalo_send(chat_id, _tr("main.zalo_manage_handle_sub_rename.1"))
         return
     bucket_id = state.get("edit_bucket_id", "")
     sub_key = state.get("edit_sub_key", "")
     old_label = state.get("edit_sub_label", sub_key)
     if sh.update_sub_category(bucket_id, sub_key, new_label):
-        await _zalo_send(chat_id, f"Đã đổi tên: {old_label} → {new_label}")
+        await _zalo_send(chat_id, _tr("main.zalo_manage_handle_sub_rename.2", old_label=old_label, new_label=new_label))
     else:
-        await _zalo_send(chat_id, "Sub-category không tồn tại.")
+        await _zalo_send(chat_id, _tr("main.zalo_manage_handle_sub_rename.3"))
     await _zalo_manage_show_subs(chat_id, state, state_key)
 
 
@@ -2302,7 +2226,7 @@ async def _zalo_manage_handle_edit_amount(
     """Handle budget amount edit."""
     amount = parse_budget_amount(text)
     if amount is None:
-        await messenger.send_text("Số không hợp lệ. Thử lại (vd 3000000, 3tr, 500k hoặc 0).", channel="zalo", recipient_id=chat_id)
+        await messenger.send_text(_tr("main.zalo_manage_handle_edit_amount.1"), channel="zalo", recipient_id=chat_id)
         return
 
     month_key = state.get("month_key", "")
@@ -2312,7 +2236,7 @@ async def _zalo_manage_handle_edit_amount(
     sh.update_bucket(month_key, bucket_id, {"allocated": amount})
     label = sh.fmt_amount(amount) if amount > 0 else "tracking-only"
     await messenger.send_text(
-        f"Đã update: {name} → {label}",
+        _tr("main.zalo_manage_handle_edit_amount.2", name=name, label=label),
         channel="zalo", recipient_id=chat_id,
     )
     await _zalo_cmd_manage(chat_id, state_key)
@@ -2327,7 +2251,7 @@ async def _zalo_manage_handle_edit_daily_cap(
     amount = parse_budget_amount(text)
     if amount is None:
         await messenger.send_text(
-            "Số không hợp lệ. Thử lại (vd 100k, 150000 hoặc 0 để tắt).",
+            _tr("main.zalo_manage_handle_edit_daily_cap.1"),
             channel="zalo", recipient_id=chat_id,
         )
         return
@@ -2338,9 +2262,9 @@ async def _zalo_manage_handle_edit_daily_cap(
 
     sh.update_bucket(month_key, bucket_id, {"daily_cap": amount or None})
     if amount > 0:
-        msg = f"Daily cap: {name} → {sh.fmt_amount(amount)}/ngày.\n/today sẽ so với cap này."
+        msg = _tr("main.zalo_manage_handle_edit_daily_cap.2", name=name, v=sh.fmt_amount(amount))
     else:
-        msg = f"Đã tắt daily cap cho {name}. /today chỉ hiển thị tổng đã tiêu."
+        msg = _tr("main.zalo_manage_handle_edit_daily_cap.3", name=name)
     await messenger.send_text(msg, channel="zalo", recipient_id=chat_id)
     await _zalo_cmd_manage(chat_id, state_key)
 
@@ -2351,7 +2275,7 @@ async def _zalo_manage_handle_rename(
     """Handle category rename."""
     new_name = text.strip()
     if not new_name:
-        await messenger.send_text("Tên không được trống.", channel="zalo", recipient_id=chat_id)
+        await messenger.send_text(_tr("main.zalo_manage_handle_rename.1"), channel="zalo", recipient_id=chat_id)
         return
 
     month_key = state.get("month_key", "")
@@ -2360,7 +2284,7 @@ async def _zalo_manage_handle_rename(
 
     sh.update_bucket(month_key, bucket_id, {"name": new_name})
     await messenger.send_text(
-        f"Đã đổi tên: {old_name} → {new_name}",
+        _tr("main.zalo_manage_handle_rename.2", old_name=old_name, new_name=new_name),
         channel="zalo", recipient_id=chat_id,
     )
     await _zalo_cmd_manage(chat_id, state_key)
@@ -2375,10 +2299,10 @@ async def _zalo_manage_handle_confirm_delete(
         bucket_id = state.get("edit_bucket_id", "")
         name = state.get("edit_bucket_name", "?")
         sh.soft_delete_bucket(month_key, bucket_id)
-        await messenger.send_text(f"Đã xóa: {name}", channel="zalo", recipient_id=chat_id)
+        await messenger.send_text(_tr("main.zalo_manage_handle_confirm_delete.1", name=name), channel="zalo", recipient_id=chat_id)
         await _zalo_cmd_manage(chat_id, state_key)
     else:
-        await messenger.send_text("Đã hủy.", channel="zalo", recipient_id=chat_id)
+        await messenger.send_text(_tr("main.zalo_manage_handle_confirm_delete.2"), channel="zalo", recipient_id=chat_id)
         await _zalo_cmd_manage(chat_id, state_key)
 
 
@@ -2389,7 +2313,7 @@ async def _zalo_manage_handle_add_name(
     import unicodedata
     name = text.strip()
     if not name:
-        await messenger.send_text("Tên không được trống.", channel="zalo", recipient_id=chat_id)
+        await messenger.send_text(_tr("main.zalo_manage_handle_add_name.1"), channel="zalo", recipient_id=chat_id)
         return
 
     nid = unicodedata.normalize("NFD", name.lower())
@@ -2404,7 +2328,7 @@ async def _zalo_manage_handle_add_name(
     existing = sh.get_active_buckets(month_key, force_refresh=True)
     if any(b["id"] == nid for b in existing):
         await messenger.send_text(
-            f"Category {name} đã tồn tại! Nhập tên khác.",
+            _tr("main.zalo_manage_handle_add_name.2", name=name),
             channel="zalo", recipient_id=chat_id,
         )
         return
@@ -2416,8 +2340,7 @@ async def _zalo_manage_handle_add_name(
         "new_cat_id": nid,
     })
     await messenger.send_text(
-        f"{name} — Nhập budget (số tiền):\n"
-        "(0 = tracking-only, không đặt budget)",
+        _tr("main.zalo_manage_handle_add_name.3", name=name),
         channel="zalo", recipient_id=chat_id,
     )
 
@@ -2429,7 +2352,7 @@ async def _zalo_manage_handle_add_amount(
     previously garbage silently became 0 (tracking-only)."""
     amount = parse_budget_amount(text)
     if amount is None:
-        await messenger.send_text("Số không hợp lệ. Thử lại (vd 2000000, 2tr, 500k hoặc 0).", channel="zalo", recipient_id=chat_id)
+        await messenger.send_text(_tr("main.zalo_manage_handle_add_amount.1"), channel="zalo", recipient_id=chat_id)
         return
 
     month_key = state.get("month_key", "")
@@ -2442,7 +2365,7 @@ async def _zalo_manage_handle_add_amount(
 
     label = sh.fmt_amount(amount) if amount > 0 else "tracking-only"
     await messenger.send_text(
-        f"Đã thêm: {name} — {label}",
+        _tr("main.zalo_manage_handle_add_amount.2", name=name, label=label),
         channel="zalo", recipient_id=chat_id,
     )
     await _zalo_cmd_manage(chat_id, state_key)
@@ -2481,8 +2404,8 @@ async def _zalo_cmd_allocate(chat_id: str, state_key: str):
         else:
             lines.append(f"{i}. {b['name']}   tracking")
     lines.append(f"─────────────────────\nTotal: {sh.fmt_amount(total)}")
-    lines.append("\nReply số để sửa budget category đó:")
-    lines.append("- /cancel để thoát")
+    lines.append(_tr("main.zalo_cmd_allocate.1"))
+    lines.append(_tr("main.zalo_cmd_allocate.2"))
 
     sh.set_state(state_key, {"step": "zalo_allocate_menu", "month_key": month_key})
     await messenger.send_text("\n".join(lines), channel="zalo", recipient_id=chat_id)
@@ -2495,14 +2418,14 @@ async def _zalo_allocate_handle_menu(
     month_key = state.get("month_key", "")
 
     if not text.isdigit():
-        await messenger.send_text("Reply số thứ tự category.", channel="zalo", recipient_id=chat_id)
+        await messenger.send_text(_tr("main.zalo_allocate_handle_menu.1"), channel="zalo", recipient_id=chat_id)
         return
 
     buckets = sh.get_active_buckets(month_key, force_refresh=True)
     idx = int(text) - 1
     if idx < 0 or idx >= len(buckets):
         await messenger.send_text(
-            f"Số không hợp lệ (1-{len(buckets)}).",
+            _tr("main.zalo_allocate_handle_menu.2", v=len(buckets)),
             channel="zalo", recipient_id=chat_id,
         )
         return
@@ -2516,9 +2439,7 @@ async def _zalo_allocate_handle_menu(
         "edit_bucket_name": bucket["name"],
     })
     await messenger.send_text(
-        f"{bucket['name']} — hiện tại: {current}\n"
-        f"Nhập limit mới cho {month_key}:\n"
-        "(0 = tracking-only)",
+        _tr("main.zalo_allocate_handle_menu.3", v=bucket['name'], current=current, month_key=month_key),
         channel="zalo", recipient_id=chat_id,
     )
 
@@ -2529,7 +2450,7 @@ async def _zalo_allocate_handle_edit_amount(
     """Handle budget amount edit from allocate flow."""
     amount = parse_budget_amount(text)
     if amount is None:
-        await messenger.send_text("Số không hợp lệ. Thử lại (vd 3000000, 3tr, 500k hoặc 0).", channel="zalo", recipient_id=chat_id)
+        await messenger.send_text(_tr("main.zalo_allocate_handle_edit_amount.1"), channel="zalo", recipient_id=chat_id)
         return
 
     month_key = state.get("month_key", "")
@@ -2540,7 +2461,7 @@ async def _zalo_allocate_handle_edit_amount(
     buckets = sh.get_active_buckets(month_key)
     bucket = next((b for b in buckets if b["id"] == bucket_id), None)
     if not bucket:
-        await messenger.send_text("Bucket không tồn tại.", channel="zalo", recipient_id=chat_id)
+        await messenger.send_text(_tr("main.zalo_allocate_handle_edit_amount.2"), channel="zalo", recipient_id=chat_id)
         sh.clear_state(state_key)
         return
 
@@ -2550,7 +2471,7 @@ async def _zalo_allocate_handle_edit_amount(
 
     label = sh.fmt_amount(amount) if amount > 0 else "tracking-only"
     await messenger.send_text(
-        f"Đã update: {name} → {label}",
+        _tr("main.zalo_allocate_handle_edit_amount.3", name=name, label=label),
         channel="zalo", recipient_id=chat_id,
     )
     await _zalo_cmd_allocate(chat_id, state_key)
@@ -2566,14 +2487,7 @@ async def _zalo_kw_show_list(chat_id: str, state_key: str):
     if not rules:
         sh.set_state(state_key, {"step": "zalo_keywords"})
         await messenger.send_text(
-            "🔑 Keyword Rules\n\n"
-            "Chưa có rule nào.\n\n"
-            "Khi giao dịch có description chứa keyword, "
-            "bot sẽ tự động phân loại.\n\n"
-            "VD: highland → Coffee, winmart → Food\n\n"
-            "Reply:\n"
-            "- \"add\" để thêm rule mới\n"
-            "- /cancel để thoát",
+            _tr("main.zalo_kw_show_list.1"),
             channel="zalo",
             recipient_id=chat_id,
         )
@@ -2586,9 +2500,9 @@ async def _zalo_kw_show_list(chat_id: str, state_key: str):
         lines.append(f"{i}. {r['keyword']} → {bucket_name}{sub}")
 
     lines.append("\nReply:")
-    lines.append('- "add" để thêm rule mới')
-    lines.append('- Số (VD: "3") để sửa/xóa rule đó')
-    lines.append("- /cancel để thoát")
+    lines.append(_tr("main.zalo_kw_show_list.2"))
+    lines.append(_tr("main.zalo_kw_show_list.3"))
+    lines.append(_tr("main.zalo_kw_show_list.4"))
 
     sh.set_state(state_key, {"step": "zalo_keywords"})
     await messenger.send_text(
@@ -2603,9 +2517,7 @@ async def _zalo_kw_handle_menu(chat_id: str, text: str, state: dict, state_key: 
     if text.lower() == "add":
         sh.set_state(state_key, {**state, "step": "zalo_kw_add_keyword"})
         await messenger.send_text(
-            "Nhập keyword (hoặc nhiều keyword cách nhau dấu phẩy):\n\n"
-            "VD: highland\n"
-            "VD: grab, gojek, baemin",
+            _tr("main.zalo_kw_handle_menu.1"),
             channel="zalo",
             recipient_id=chat_id,
         )
@@ -2625,26 +2537,21 @@ async def _zalo_kw_handle_menu(chat_id: str, text: str, state: dict, state_key: 
                 "editing_bucket": rule["bucket_id"],
             })
             await messenger.send_text(
-                f"🔑 Rule: {rule['keyword']} → {bucket_name}\n\n"
-                "Reply:\n"
-                '1. Đổi keyword\n'
-                '2. Đổi category\n'
-                '3. Xóa rule\n'
-                "- /cancel để thoát",
+                _tr("main.zalo_kw_handle_menu.2", v=rule['keyword'], bucket_name=bucket_name),
                 channel="zalo",
                 recipient_id=chat_id,
             )
             return
         else:
             await messenger.send_text(
-                f"Số không hợp lệ (1-{len(rules)}).",
+                _tr("main.zalo_kw_handle_menu.3", v=len(rules)),
                 channel="zalo",
                 recipient_id=chat_id,
             )
             return
 
     await messenger.send_text(
-        'Reply "add" hoặc số thứ tự rule.',
+        _tr("main.zalo_kw_handle_menu.4"),
         channel="zalo",
         recipient_id=chat_id,
     )
@@ -2661,7 +2568,7 @@ async def _zalo_kw_handle_add_keyword(
             continue
         if len(t) > 60:
             await messenger.send_text(
-                f"Keyword quá dài (>60 ký tự): {t}\nThử lại.",
+                _tr("main.zalo_kw_handle_add_keyword.1", t=t),
                 channel="zalo",
                 recipient_id=chat_id,
             )
@@ -2672,7 +2579,7 @@ async def _zalo_kw_handle_add_keyword(
 
     if not keywords:
         await messenger.send_text(
-            "Keyword không hợp lệ. Thử lại.",
+            _tr("main.zalo_kw_handle_add_keyword.2"),
             channel="zalo",
             recipient_id=chat_id,
         )
@@ -2686,7 +2593,7 @@ async def _zalo_kw_handle_add_keyword(
 
     if not buckets:
         await messenger.send_text(
-            "Chưa có category nào. Tạo category bằng /manage trước.",
+            _tr("main.zalo_kw_handle_add_keyword.3"),
             channel="zalo",
             recipient_id=chat_id,
         )
@@ -2700,7 +2607,7 @@ async def _zalo_kw_handle_add_keyword(
     })
 
     preview = ", ".join(keywords)
-    lines = [f"Keyword: {preview}\n\nChọn category:"]
+    lines = [_tr("main.zalo_kw_handle_add_keyword.4", preview=preview)]
     for i, b in enumerate(buckets, 1):
         lines.append(f"{i}. {b['name']}")
 
@@ -2720,7 +2627,7 @@ async def _zalo_kw_handle_add_pick_cat(
 
     if not text.isdigit():
         await messenger.send_text(
-            f"Reply bằng số (1-{len(buckets)}).",
+            _tr("main.zalo_kw_handle_add_pick_cat.1", v=len(buckets)),
             channel="zalo",
             recipient_id=chat_id,
         )
@@ -2729,7 +2636,7 @@ async def _zalo_kw_handle_add_pick_cat(
     idx = int(text) - 1
     if idx < 0 or idx >= len(buckets):
         await messenger.send_text(
-            f"Số không hợp lệ (1-{len(buckets)}).",
+            _tr("main.zalo_kw_handle_add_pick_cat.2", v=len(buckets)),
             channel="zalo",
             recipient_id=chat_id,
         )
@@ -2745,11 +2652,11 @@ async def _zalo_kw_handle_add_pick_cat(
 
     parts = []
     if added:
-        parts.append(f"✅ Đã thêm {len(added)} rule → {bucket['name']}:")
+        parts.append(_tr("main.zalo_kw_handle_add_pick_cat.3", v=len(added), v2=bucket['name']))
         for k in added:
             parts.append(f"  • {k}")
     if skipped:
-        parts.append(f"⚠️ {len(skipped)} rule đã tồn tại:")
+        parts.append(_tr("main.zalo_kw_handle_add_pick_cat.4", v=len(skipped)))
         for k in skipped:
             parts.append(f"  • {k}")
 
@@ -2770,8 +2677,7 @@ async def _zalo_kw_handle_edit_menu(
     if text == "1":  # Đổi keyword
         sh.set_state(state_key, {**state, "step": "zalo_kw_edit_keyword"})
         await messenger.send_text(
-            f"Keyword hiện tại: {state.get('editing_keyword', '?')}\n\n"
-            "Nhập keyword mới (1 keyword duy nhất):",
+            _tr("main.zalo_kw_handle_edit_menu.1", v=state.get('editing_keyword', '?')),
             channel="zalo",
             recipient_id=chat_id,
         )
@@ -2783,7 +2689,7 @@ async def _zalo_kw_handle_edit_menu(
         buckets = sh.get_active_buckets(month_key)
         if not buckets:
             await messenger.send_text(
-                "Chưa có category.",
+                _tr("main.zalo_kw_handle_edit_menu.2"),
                 channel="zalo",
                 recipient_id=chat_id,
             )
@@ -2795,8 +2701,8 @@ async def _zalo_kw_handle_edit_menu(
         })
         current = sh.bucket_label(state.get("editing_bucket", ""))
         lines = [f"Keyword: {state.get('editing_keyword', '?')}"]
-        lines.append(f"Hiện tại: {current}\n")
-        lines.append("Chọn category mới:")
+        lines.append(_tr("main.zalo_kw_handle_edit_menu.3", current=current))
+        lines.append(_tr("main.zalo_kw_handle_edit_menu.4"))
         for i, b in enumerate(buckets, 1):
             lines.append(f"{i}. {b['name']}")
         await messenger.send_text(
@@ -2809,14 +2715,13 @@ async def _zalo_kw_handle_edit_menu(
         keyword = state.get("editing_keyword", "?")
         bucket_name = sh.bucket_label(state.get("editing_bucket", ""))
         await messenger.send_text(
-            f"⚠️ Xóa rule: {keyword} → {bucket_name}?\n\n"
-            'Reply "yes" để xác nhận, hoặc bất kỳ để hủy.',
+            _tr("main.zalo_kw_handle_edit_menu.5", keyword=keyword, bucket_name=bucket_name),
             channel="zalo",
             recipient_id=chat_id,
         )
     else:
         await messenger.send_text(
-            "Reply 1, 2 hoặc 3.",
+            _tr("main.zalo_kw_handle_edit_menu.6"),
             channel="zalo",
             recipient_id=chat_id,
         )
@@ -2828,30 +2733,30 @@ async def _zalo_kw_handle_edit_keyword(
     """User typed a new keyword for an existing rule."""
     row_num = state.get("editing_row")
     if not row_num:
-        await messenger.send_text("Hết phiên. Gửi /keywords.", channel="zalo", recipient_id=chat_id)
+        await messenger.send_text(_tr("main.zalo_kw_handle_edit_keyword.1"), channel="zalo", recipient_id=chat_id)
         sh.clear_state(state_key)
         return
 
     if re.search(r"[,;]", text):
         await messenger.send_text(
-            "Chỉ nhận 1 keyword khi sửa. Muốn thêm nhiều → xóa rule này rồi add mới.",
+            _tr("main.zalo_kw_handle_edit_keyword.2"),
             channel="zalo",
             recipient_id=chat_id,
         )
         return
 
     if len(text) > 60:
-        await messenger.send_text("Keyword quá dài (>60 ký tự).", channel="zalo", recipient_id=chat_id)
+        await messenger.send_text(_tr("main.zalo_kw_handle_edit_keyword.3"), channel="zalo", recipient_id=chat_id)
         return
 
     new_norm = sh._normalize_for_match(text)
     if not new_norm:
-        await messenger.send_text("Keyword không hợp lệ.", channel="zalo", recipient_id=chat_id)
+        await messenger.send_text(_tr("main.zalo_kw_handle_edit_keyword.4"), channel="zalo", recipient_id=chat_id)
         return
 
     old_keyword = state.get("editing_keyword", "")
     if new_norm == old_keyword:
-        await messenger.send_text("Keyword không đổi.", channel="zalo", recipient_id=chat_id)
+        await messenger.send_text(_tr("main.zalo_kw_handle_edit_keyword.5"), channel="zalo", recipient_id=chat_id)
         await _zalo_kw_show_list(chat_id, state_key)
         return
 
@@ -2859,12 +2764,12 @@ async def _zalo_kw_handle_edit_keyword(
     if ok:
         bucket_name = sh.bucket_label(state.get("editing_bucket", ""))
         await messenger.send_text(
-            f"✅ Đã đổi: {old_keyword} → {new_norm} (category: {bucket_name})",
+            _tr("main.zalo_kw_handle_edit_keyword.6", old_keyword=old_keyword, new_norm=new_norm, bucket_name=bucket_name),
             channel="zalo",
             recipient_id=chat_id,
         )
     else:
-        await messenger.send_text("Lỗi khi cập nhật.", channel="zalo", recipient_id=chat_id)
+        await messenger.send_text(_tr("main.zalo_kw_handle_edit_keyword.7"), channel="zalo", recipient_id=chat_id)
     await _zalo_kw_show_list(chat_id, state_key)
 
 
@@ -2877,7 +2782,7 @@ async def _zalo_kw_handle_edit_cat(
 
     if not text.isdigit():
         await messenger.send_text(
-            f"Reply bằng số (1-{len(buckets)}).",
+            _tr("main.zalo_kw_handle_edit_cat.1", v=len(buckets)),
             channel="zalo",
             recipient_id=chat_id,
         )
@@ -2886,7 +2791,7 @@ async def _zalo_kw_handle_edit_cat(
     idx = int(text) - 1
     if idx < 0 or idx >= len(buckets):
         await messenger.send_text(
-            f"Số không hợp lệ (1-{len(buckets)}).",
+            _tr("main.zalo_kw_handle_edit_cat.2", v=len(buckets)),
             channel="zalo",
             recipient_id=chat_id,
         )
@@ -2897,7 +2802,7 @@ async def _zalo_kw_handle_edit_cat(
     keyword = state.get("editing_keyword", "?")
 
     if new_bucket["id"] == old_bucket_id:
-        await messenger.send_text("Category không đổi.", channel="zalo", recipient_id=chat_id)
+        await messenger.send_text(_tr("main.zalo_kw_handle_edit_cat.3"), channel="zalo", recipient_id=chat_id)
         await _zalo_kw_show_list(chat_id, state_key)
         return
 
@@ -2905,12 +2810,12 @@ async def _zalo_kw_handle_edit_cat(
     if ok:
         old_name = sh.bucket_label(old_bucket_id)
         await messenger.send_text(
-            f"✅ Đã đổi category cho {keyword}:\n{old_name} → {new_bucket['name']}",
+            _tr("main.zalo_kw_handle_edit_cat.4", keyword=keyword, old_name=old_name, v=new_bucket['name']),
             channel="zalo",
             recipient_id=chat_id,
         )
     else:
-        await messenger.send_text("Lỗi khi cập nhật.", channel="zalo", recipient_id=chat_id)
+        await messenger.send_text(_tr("main.zalo_kw_handle_edit_cat.5"), channel="zalo", recipient_id=chat_id)
     await _zalo_kw_show_list(chat_id, state_key)
 
 
@@ -2925,13 +2830,13 @@ async def _zalo_kw_handle_confirm_delete(
         sh.soft_delete_keyword_rule(row_num)
         bucket_name = sh.bucket_label(state.get("editing_bucket", ""))
         await messenger.send_text(
-            f"🗑️ Đã xóa: {keyword} → {bucket_name}",
+            _tr("main.zalo_kw_handle_confirm_delete.1", keyword=keyword, bucket_name=bucket_name),
             channel="zalo",
             recipient_id=chat_id,
         )
         await _zalo_kw_show_list(chat_id, state_key)
     else:
-        await messenger.send_text("Đã hủy.", channel="zalo", recipient_id=chat_id)
+        await messenger.send_text(_tr("main.zalo_kw_handle_confirm_delete.2"), channel="zalo", recipient_id=chat_id)
         await _zalo_kw_show_list(chat_id, state_key)
 
 
@@ -2996,9 +2901,7 @@ async def _monthly_allocation_with_zalo():
             tz = pytz.timezone(TIMEZONE)
             month_key = sh.fmt_month(datetime.now(tz))
             await messenger.send_text(
-                f"💰 Tháng mới ({month_key}) — đã đến lúc set budget!\n\n"
-                "Dùng /allocate trên Zalo để xem và chỉnh budget.\n"
-                "⏰ Không set trong 1h → tự động giữ budget tháng trước.",
+                _tr("main.monthly_allocation_with_zalo.1", month_key=month_key),
                 channel="zalo",
                 recipient_id=ZALO_CHAT_ID,
             )
@@ -3084,14 +2987,10 @@ async def _auto_alloc_fallback():
         async with sh.bootstrap_lock:
             sh.bootstrap_default_categories(month_key)
         await tg.send_text(
-            f"⏰ Hết 1h chờ set budget {month_key} — "
-            f"không có budget tháng trước để copy nên đã tạo categories ở tracking mode.\n"
-            f"Dùng /allocate để đặt budget bất cứ lúc nào."
+            _tr("main.auto_alloc_fallback.1", month_key=month_key)
         )
         zalo_msg = (
-            f"⏰ Hết 1h chờ set budget {month_key} — "
-            f"không có budget tháng trước nên đã tạo categories ở tracking mode.\n"
-            f"Dùng /allocate để chỉnh."
+            _tr("main.auto_alloc_fallback.2", month_key=month_key)
         )
     else:
         for b in prev_buckets:
@@ -3100,14 +2999,10 @@ async def _auto_alloc_fallback():
 
         total = sum(b.get("allocated", 0) or 0 for b in prev_buckets)
         await tg.send_text(
-            f"⏰ *Auto budget — {month_key}*\n\n"
-            f"Hết 1h chờ phản hồi — đã tự động giữ nguyên budget tháng {prev_key} "
-            f"(*{sh.fmt_amount(total)}*).\n\n"
-            f"Muốn chỉnh? Dùng /allocate."
+            _tr("main.auto_alloc_fallback.3", month_key=month_key, prev_key=prev_key, v=sh.fmt_amount(total))
         )
         zalo_msg = (
-            f"⏰ Tự động giữ budget tháng {prev_key} cho {month_key}.\n"
-            f"Dùng /allocate để chỉnh."
+            _tr("main.auto_alloc_fallback.4", prev_key=prev_key, month_key=month_key)
         )
 
     # Also notify Zalo
@@ -3222,7 +3117,7 @@ async def _process(body: dict):
         print("ERROR:", traceback.format_exc())
         # The exception text carries spreadsheet ids, endpoints and response
         # bodies, and its backticks break the Markdown parse. The log has it.
-        await tg.send_text("⚠️ Bot gặp lỗi khi xử lý cập nhật này — chi tiết đã ghi vào log.")
+        await tg.send_text(_tr("main.process.1"))
 
 
 # Valid Telegram callback prefixes & their minimum part counts. Anything
@@ -3404,20 +3299,20 @@ async def _cmd_transfer(text: str, *, channel: str = "telegram",
         return
     amount = parse_money(parts[1])
     if amount is None or amount <= 0:
-        await reply("⚠️ Số tiền không hợp lệ.")
+        await reply(_tr("main.cmd_transfer.1"))
         return
     from_id, to_id = parts[2].strip(), parts[3].strip()
     if from_id == to_id:
-        await reply("⚠️ from và to phải khác account.")
+        await reply(_tr("main.cmd_transfer.2"))
         return
 
     from_acc = sh.find_account_by_id(from_id)
     to_acc = sh.find_account_by_id(to_id)
     if not from_acc:
-        await reply(f"⚠️ Account `{from_id}` không tồn tại. Gửi /accounts để xem list.")
+        await reply(_tr("main.cmd_transfer.3", from_id=from_id))
         return
     if not to_acc:
-        await reply(f"⚠️ Account `{to_id}` không tồn tại.")
+        await reply(_tr("main.cmd_transfer.4", to_id=to_id))
         return
     if from_acc["currency"] != to_acc["currency"]:
         await reply(f"⚠️ Currency mismatch: {from_acc['currency']} → {to_acc['currency']}.")
@@ -3440,12 +3335,7 @@ async def _cmd_transfer(text: str, *, channel: str = "telegram",
     to_after = sh.find_account_by_id(to_id)
     cur = from_acc["currency"]
     await reply(
-        f"✅ *Transfer ghi nhận*\n"
-        f"{from_acc['name']} → {to_acc['name']}\n"
-        f"Số tiền: *{sh.fmt_amount(amount, cur)}*\n\n"
-        f"Số dư mới:\n"
-        f"{from_acc['name']}: {sh.fmt_amount(from_after['running_balance'], cur)}\n"
-        f"{to_acc['name']}: {sh.fmt_amount(to_after['running_balance'], cur)}"
+        _tr("main.cmd_transfer.5", v=from_acc['name'], v2=to_acc['name'], v3=sh.fmt_amount(amount, cur), v4=sh.fmt_amount(from_after['running_balance'], cur), v5=sh.fmt_amount(to_after['running_balance'], cur))
     )
 
 
@@ -3458,14 +3348,12 @@ async def _cmd_cc_pay(text: str, *, channel: str = "telegram",
     parts = text.strip().split()
     if len(parts) not in (4, 5) or parts[1].lower() != "pay":
         await reply(
-            "Usage:\n"
-            "`/cc pay <amount> <cc_id>` — trả từ nguồn ngoài\n"
-            "`/cc pay <amount> <bank_id> <cc_id>` — trả từ bank account đã onboard"
+            _tr("main.cmd_cc_pay.1")
         )
         return
     amount = parse_money(parts[2])
     if amount is None or amount <= 0:
-        await reply("⚠️ Số tiền không hợp lệ.")
+        await reply(_tr("main.cmd_cc_pay.2"))
         return
 
     iso, month_key, ts = _now_for_tx()
@@ -3473,10 +3361,10 @@ async def _cmd_cc_pay(text: str, *, channel: str = "telegram",
         cc_id = parts[3].strip()
         cc_acc = sh.find_account_by_id(cc_id)
         if not cc_acc:
-            await reply(f"⚠️ CC `{cc_id}` không tồn tại.")
+            await reply(_tr("main.cmd_cc_pay.3", cc_id=cc_id))
             return
         if cc_acc["type"] != "credit":
-            await reply(f"⚠️ `{cc_id}` không phải credit card (type={cc_acc['type']}).")
+            await reply(_tr("main.cmd_cc_pay.4", cc_id=cc_id, v=cc_acc['type']))
             return
 
         _, status = sh.append_cc_payment_external(
@@ -3492,10 +3380,7 @@ async def _cmd_cc_pay(text: str, *, channel: str = "telegram",
         cc_after = sh.find_account_by_id(cc_id)
         cur = cc_acc["currency"]
         await reply(
-            f"✅ *CC payment ghi nhận (external)*\n"
-            f"→ {cc_acc['name']}\n"
-            f"Số tiền: *{sh.fmt_amount(amount, cur)}*\n\n"
-            f"{cc_acc['name']} dư nợ: {sh.fmt_amount(cc_after['outstanding_balance'], cur)}"
+            _tr("main.cmd_cc_pay.5", v=cc_acc['name'], v2=sh.fmt_amount(amount, cur), v3=sh.fmt_amount(cc_after['outstanding_balance'], cur))
         )
         return
 
@@ -3503,13 +3388,13 @@ async def _cmd_cc_pay(text: str, *, channel: str = "telegram",
     bank_acc = sh.find_account_by_id(bank_id)
     cc_acc = sh.find_account_by_id(cc_id)
     if not bank_acc:
-        await reply(f"⚠️ Bank `{bank_id}` không tồn tại.")
+        await reply(_tr("main.cmd_cc_pay.6", bank_id=bank_id))
         return
     if not cc_acc:
-        await reply(f"⚠️ CC `{cc_id}` không tồn tại.")
+        await reply(_tr("main.cmd_cc_pay.7", cc_id=cc_id))
         return
     if cc_acc["type"] != "credit":
-        await reply(f"⚠️ `{cc_id}` không phải credit card (type={cc_acc['type']}).")
+        await reply(_tr("main.cmd_cc_pay.8", cc_id=cc_id, v=cc_acc['type']))
         return
 
     _, status = sh.append_cc_payment(
@@ -3528,11 +3413,7 @@ async def _cmd_cc_pay(text: str, *, channel: str = "telegram",
     cc_after = sh.find_account_by_id(cc_id)
     cur = bank_acc["currency"]
     await reply(
-        f"✅ *CC payment ghi nhận*\n"
-        f"{bank_acc['name']} → {cc_acc['name']}\n"
-        f"Số tiền: *{sh.fmt_amount(amount, cur)}*\n\n"
-        f"{bank_acc['name']}: {sh.fmt_amount(bank_after['running_balance'], cur)}\n"
-        f"{cc_acc['name']} dư nợ: {sh.fmt_amount(cc_after['outstanding_balance'], cur)}"
+        _tr("main.cmd_cc_pay.9", v=bank_acc['name'], v2=cc_acc['name'], v3=sh.fmt_amount(amount, cur), v4=sh.fmt_amount(bank_after['running_balance'], cur), v5=sh.fmt_amount(cc_after['outstanding_balance'], cur))
     )
 
 
@@ -3551,15 +3432,15 @@ async def _tg_cmd_recat(text: str):
     # No args: show recent transactions for picking
     recent = sh.get_recent_transactions(limit=8)
     if not recent:
-        await tg.send_text("📭 Không có giao dịch nào trong tháng này.")
+        await tg.send_text(_tr("main.tg_cmd_recat.1"))
         return
 
-    msg = "↩️ *Re-categorize*\n\nChọn giao dịch muốn sửa phân loại:\n\n"
+    msg = _tr("main.tg_cmd_recat.2")
     buttons = []
     for tx in recent:
         desc = tx["description"][:25] + "…" if len(tx["description"]) > 25 else tx["description"]
         amount_str = sh.fmt_amount(tx["amount"], tx["currency"])
-        status = f"→ {tx['bucket_name']}" if tx["bucket_name"] else "⚠️ chưa phân loại"
+        status = f"→ {tx['bucket_name']}" if tx["bucket_name"] else _tr("main.tg_cmd_recat.3")
         msg += f"  -{amount_str} `{md_safe(desc)}` {status}\n"
 
         btn_label = f"↩️ -{amount_str} {desc}"
@@ -3576,29 +3457,29 @@ async def _tg_recat_by_row(row_num: int):
     import pytz
 
     if row_num < 2:
-        await tg.send_text(f"⚠️ Không tìm thấy transaction row {row_num}.")
+        await tg.send_text(_tr("main.tg_recat_by_row.1", row_num=row_num))
         return
     row = sh.get_transaction_row(row_num)
     if not row:
-        await tg.send_text(f"⚠️ Không tìm thấy transaction row {row_num}.")
+        await tg.send_text(_tr("main.tg_recat_by_row.2", row_num=row_num))
         return
 
     tx_direction = "in" if (row[6] if len(row) > 6 else "") == "Tiền vào" else "out"
     if tx_direction == "in":
-        await tg.send_text("ℹ️ Income hiện không cần category. Không recat.")
+        await tg.send_text(_tr("main.tg_recat_by_row.3"))
         return
 
     # Transfers & cc payments have their own 2-leg ledger — recategorizing
     # one as a bucket expense would corrupt account balances.
     ledger_type = (row[17] if len(row) > 17 else "").strip().lower()
     if ledger_type in ("transfer", "cc_payment"):
-        await tg.send_text("ℹ️ Giao dịch chuyển khoản / trả thẻ có ledger riêng — không recat.")
+        await tg.send_text(_tr("main.tg_recat_by_row.4"))
         return
 
     # A cancelled row is out of the books; recategorizing it would clear
     # Confirmed and walk the user through a flow that changes nothing.
     if sh.is_cancelled(row):
-        await tg.send_text("ℹ️ Giao dịch này đã huỷ — gõ `/cancel_tx` để khôi phục trước khi sửa phân loại.")
+        await tg.send_text(_tr("main.tg_recat_by_row.5"))
         return
 
     amount = sh._parse_amount(row[7]) if len(row) > 7 else 0
@@ -3610,7 +3491,7 @@ async def _tg_recat_by_row(row_num: int):
     month_key = row_month or sh.fmt_month(datetime.now(tz))
     buckets = sh.get_active_buckets(month_key)
     if not buckets:
-        await tg.send_text(f"⚠️ Không có category active cho tháng {month_key}. Dùng /manage trước.")
+        await tg.send_text(_tr("main.tg_recat_by_row.6", month_key=month_key))
         return
 
     sh.reset_transaction_row(row_num)
@@ -3635,8 +3516,7 @@ async def _tg_recat_by_row(row_num: int):
     buttons = tg.build_bucket_buttons(buckets, f"p_{row_num}", include_new=True,
                                       include_transfer=True)
     await tg.send_with_buttons(
-        f"↩️ *Re-categorize: -{sh.fmt_amount(amount, currency)}*\n"
-        f"`{md_safe(description)}`\n\nKhoản này thuộc mục nào?",
+        _tr("main.tg_recat_by_row.7", v=sh.fmt_amount(amount, currency), v2=md_safe(description)),
         buttons,
     )
 
@@ -3665,16 +3545,15 @@ async def _tg_cancel_tx_page(offset: int = 0, message_id: int | None = None):
     size = ctx.PAGE_SIZE if offset == 0 else ctx.MORE_PAGE_SIZE
     txs = ctx.page(offset=offset, limit=size)
     if not txs:
-        msg = (f"📭 Không có giao dịch nào trong {ctx.MAX_AGE_DAYS} ngày qua."
-               if offset == 0 else "📭 Hết giao dịch trong 30 ngày.")
+        msg = (_tr("main.tg_cancel_tx_page.1", MAX_AGE_DAYS=ctx.MAX_AGE_DAYS)
+               if offset == 0 else _tr("main.tg_cancel_tx_page.2"))
         if message_id:
             await tg.edit_message(message_id, msg, inline_keyboard=[])
         else:
             await tg.send_text(msg)
         return
 
-    msg = ("🚫 *Huỷ giao dịch*\n\n"
-           "Chọn giao dịch cần huỷ — hạn mức và cashback sẽ được hoàn lại:\n\n")
+    msg = (_tr("main.tg_cancel_tx_page.3"))
     buttons = []
     for tx in txs:
         line = _ctx_line(tx)
@@ -3685,9 +3564,9 @@ async def _tg_cancel_tx_page(offset: int = 0, message_id: int | None = None):
     nav = []
     if offset > 0:
         prev = max(0, offset - ctx.MORE_PAGE_SIZE)
-        nav.append({"text": "⬆️ Mới hơn", "callback_data": f"ctx_more_{prev}"})
+        nav.append({"text": _tr("main.tg_cancel_tx_page.4"), "callback_data": f"ctx_more_{prev}"})
     if ctx.has_more(offset + len(txs)):
-        nav.append({"text": f"⬇️ {ctx.MORE_PAGE_SIZE} giao dịch cũ hơn",
+        nav.append({"text": _tr("main.tg_cancel_tx_page.5", MORE_PAGE_SIZE=ctx.MORE_PAGE_SIZE),
                     "callback_data": f"ctx_more_{offset + len(txs)}"})
     if nav:
         buttons.append(nav)
@@ -3708,25 +3587,23 @@ def _ctx_cashback_warning(result: dict) -> str:
     """
     warns = []
     if result.get("ledger_reapplied") is False:
-        warns.append("⚠️ Hạn mức CHƯA ghi lại được (Sheets lỗi) — số dư thẻ đang "
-                     "thiếu khoản này. Chạy /recat rồi phân loại lại để ghi lại.")
+        warns.append(_tr("main.ctx_cashback_warning.1"))
     if result.get("cashback_recomputed") is False:
-        warns.append("⚠️ Cashback CHƯA tính lại được (Sheets lỗi). Chạy "
-                     "/cashback recompute để trả cap cho các giao dịch sau.")
+        warns.append(_tr("main.ctx_cashback_warning.2"))
     return ("\n\n" + "\n".join(warns)) if warns else ""
 
 
-_CTX_REFUSALS = {
-    "not_found":     "⚠️ Không tìm thấy giao dịch này.",
-    "two_leg":       "⚠️ Chuyển khoản / trả thẻ có ledger 2 vế — không huỷ ở đây. "
-                     "Ghi một giao dịch ngược lại thay vì huỷ.",
-    "too_old":       f"⚠️ Giao dịch quá {ctx.MAX_AGE_DAYS} ngày — kỳ sao kê đó "
-                     "nhiều khả năng đã chốt, huỷ bây giờ sẽ ghi đè kỳ bạn đã đối soát.",
-    "income":        "⚠️ Đây là giao dịch tiền vào — huỷ ở đây sẽ TRỪ tiền chứ không hoàn. "
-                     "Ghi một giao dịch ngược lại thay vì huỷ.",
-    "bad_date":      "⚠️ Ngày giao dịch không đọc được — sửa cột Date trong sheet trước.",
-    "not_cancelled": "⚠️ Giao dịch này đang bình thường, không có gì để khôi phục.",
-}
+_CTX_REFUSALS = _LazyMap(
+    {
+        "not_found": "ctx.refuse.not_found",
+        "two_leg": "ctx.refuse.two_leg",
+        "too_old": "ctx.refuse.too_old",
+        "income": "ctx.refuse.income",
+        "bad_date": "ctx.refuse.bad_date",
+        "not_cancelled": "ctx.refuse.not_cancelled",
+    },
+    days=ctx.MAX_AGE_DAYS,
+)
 
 
 async def _tg_cancel_tx_confirm(row_num: int, message_id: int | None = None):
@@ -3735,38 +3612,31 @@ async def _tg_cancel_tx_confirm(row_num: int, message_id: int | None = None):
 
     if reason == "already":
         info = ctx.describe(row)
-        msg = (f"🚫 *Giao dịch đã huỷ*\n\n"
-               f"{_ctx_when(info['date'])} · -{sh.fmt_amount(info['amount'], info['currency'])}\n"
-               f"`{md_safe(info['description'])}`\n\n")
+        msg = (_tr("main.tg_cancel_tx_confirm.1", v=_ctx_when(info['date']), v2=sh.fmt_amount(info['amount'], info['currency']), v3=md_safe(info['description'])))
         # restore() enforces the same guards as cancel, so don't offer a button
         # that can only ever answer with a refusal (a row cancelled on day 29
         # and looked at on day 31 is past the window).
         blocked = ctx._blocking_reason(row)
         if blocked:
-            msg += _CTX_REFUSALS.get(blocked, "Không khôi phục được.")
-            buttons = [[{"text": "← Quay lại", "callback_data": "ctx_more_0"}]]
+            msg += _CTX_REFUSALS.get(blocked, _tr("main.tg_cancel_tx_confirm.2"))
+            buttons = [[{"text": _tr("main.tg_cancel_tx_confirm.3"), "callback_data": "ctx_more_0"}]]
         else:
-            msg += "Khôi phục lại giao dịch này?"
-            buttons = [[{"text": "♻️ Khôi phục", "callback_data": f"ctx_undo_{row_num}"},
-                        {"text": "← Quay lại",   "callback_data": "ctx_more_0"}]]
+            msg += _tr("main.tg_cancel_tx_confirm.4")
+            buttons = [[{"text": _tr("main.tg_cancel_tx_confirm.5"), "callback_data": f"ctx_undo_{row_num}"},
+                        {"text": _tr("main.tg_cancel_tx_confirm.6"),   "callback_data": "ctx_more_0"}]]
     elif reason:
-        msg, buttons = _CTX_REFUSALS.get(reason, f"⚠️ Không huỷ được ({reason})."), []
+        msg, buttons = _CTX_REFUSALS.get(reason, _tr("main.tg_cancel_tx_confirm.7", reason=reason)), []
     else:
         info = ctx.describe(row)
         cb_amount = sh.cashback_total_for_tx(row_num)
-        msg = (f"🚫 *Huỷ giao dịch?*\n\n"
-               f"{_ctx_when(info['date'])} · *-{sh.fmt_amount(info['amount'], info['currency'])}*\n"
-               f"`{md_safe(info['description'])}`\n\n"
-               f"Sẽ hoàn lại:\n"
-               f"  • Hạn mức {sh.fmt_amount(info['amount'], info['currency'])}")
+        msg = (_tr("main.tg_cancel_tx_confirm.8", v=_ctx_when(info['date']), v2=sh.fmt_amount(info['amount'], info['currency']), v3=md_safe(info['description'])))
         if info["account_id"]:
             msg += f" cho `{md_safe(info['account_id'])}`"
         msg += "\n"
         if cb_amount > 0:
-            msg += (f"  • Thu hồi {sh.fmt_amount(cb_amount)} cashback "
-                    f"→ trả cap lại cho các giao dịch sau\n")
-        buttons = [[{"text": "🚫 Huỷ giao dịch", "callback_data": f"ctx_do_{row_num}"},
-                    {"text": "← Thôi",          "callback_data": "ctx_more_0"}]]
+            msg += (_tr("main.tg_cancel_tx_confirm.9", v=sh.fmt_amount(cb_amount)))
+        buttons = [[{"text": _tr("main.tg_cancel_tx_confirm.10"), "callback_data": f"ctx_do_{row_num}"},
+                    {"text": _tr("main.tg_cancel_tx_confirm.11"),          "callback_data": "ctx_more_0"}]]
 
     if message_id:
         await tg.edit_message(message_id, msg, inline_keyboard=buttons)
@@ -3801,33 +3671,28 @@ async def handle_cancel_tx_callback(parts: list, message_id: int):
         if not result.get("ok"):
             await tg.edit_message(
                 message_id,
-                _CTX_REFUSALS.get(result.get("reason"), "⚠️ Không huỷ được."),
+                _CTX_REFUSALS.get(result.get("reason"), _tr("main.handle_cancel_tx_callback.1")),
                 inline_keyboard=[])
             return
-        msg = (f"✅ *Đã huỷ giao dịch*\n\n"
-               f"-{sh.fmt_amount(result['amount'], result['currency'])} · "
-               f"`{md_safe(result['description'])}`\n\n"
-               f"Đã hoàn hạn mức.")
+        msg = (_tr("main.handle_cancel_tx_callback.2", v=sh.fmt_amount(result['amount'], result['currency']), v2=md_safe(result['description'])))
         if result.get("cashback_reclaimed", 0) > 0:
-            msg += f" Thu hồi {sh.fmt_amount(result['cashback_reclaimed'])} cashback"
+            msg += _tr("main.handle_cancel_tx_callback.3", v=sh.fmt_amount(result['cashback_reclaimed']))
             msg += ("." if result.get("cashback_recomputed") is False
-                    else " và tính lại cả kỳ.")
+                    else _tr("main.handle_cancel_tx_callback.4"))
         msg += _ctx_cashback_warning(result)
-        msg += "\n\n_Gõ_ `/cancel_tx` _rồi chọn lại giao dịch này nếu muốn khôi phục._"
+        msg += _tr("main.handle_cancel_tx_callback.5")
         await tg.edit_message(message_id, msg, inline_keyboard=[])
     elif action == "undo":
         result = ctx.restore(n)
         if not result.get("ok"):
             await tg.edit_message(
                 message_id,
-                _CTX_REFUSALS.get(result.get("reason"), "⚠️ Không khôi phục được."),
+                _CTX_REFUSALS.get(result.get("reason"), _tr("main.handle_cancel_tx_callback.6")),
                 inline_keyboard=[])
             return
-        msg = (f"♻️ *Đã khôi phục*\n\n"
-               f"-{sh.fmt_amount(result['amount'], result['currency'])} · "
-               f"`{md_safe(result['description'])}`")
+        msg = (_tr("main.handle_cancel_tx_callback.7", v=sh.fmt_amount(result['amount'], result['currency']), v2=md_safe(result['description'])))
         if result.get("cashback_reclaimed", 0) > 0:
-            msg += f"\n\nCashback tính lại: {sh.fmt_amount(result['cashback_reclaimed'])}."
+            msg += _tr("main.handle_cancel_tx_callback.8", v=sh.fmt_amount(result['cashback_reclaimed']))
         msg += _ctx_cashback_warning(result)
         await tg.edit_message(message_id, msg, inline_keyboard=[])
 
@@ -3862,11 +3727,10 @@ async def _tg_cmd_cancel():
     pending = state.get("pending_tx_queue") or []
     if pending:
         await tg.send_text(
-            f"✅ Đã hủy thao tác hiện tại.\n\n"
-            f"📌 Còn *{len(pending)} giao dịch* chờ phân loại — dùng /pending để xử lý."
+            _tr("main.tg_cmd_cancel.1", v=len(pending))
         )
     else:
-        await tg.send_text("✅ Đã hủy. Gửi /help để xem danh sách lệnh.")
+        await tg.send_text(_tr("main.tg_cmd_cancel.2"))
 
 
 async def _tg_cmd_pending():
@@ -3877,7 +3741,7 @@ async def _tg_cmd_pending():
     state = sh.get_state(CHAT_ID) or {}
     pending = state.get("pending_tx_queue") or []
     if not pending:
-        await tg.send_text("✅ Không có giao dịch nào chờ phân loại.")
+        await tg.send_text(_tr("main.tg_cmd_pending.1"))
         return
 
     # Drop anything categorized meanwhile (e.g. on Zalo) — the same guard
@@ -3895,7 +3759,7 @@ async def _tg_cmd_pending():
         break
     if item is None:
         sh.set_state(CHAT_ID, {**state, "pending_tx_queue": []})
-        await tg.send_text("✅ Không có giao dịch nào chờ phân loại.")
+        await tg.send_text(_tr("main.tg_cmd_pending.2"))
         return
 
     row_num = item["row_num"]
@@ -3907,12 +3771,12 @@ async def _tg_cmd_pending():
     month_key = sh.fmt_month(datetime.now(tz))
     buckets = sh.get_active_buckets(month_key)
     if not buckets:
-        await tg.send_text("⚠️ Chưa có category nào. Dùng /manage trước.")
+        await tg.send_text(_tr("main.tg_cmd_pending.3"))
         return
 
     remaining_note = ""
     if pending:
-        remaining_note = f"\n📌 _Còn {len(pending)} giao dịch chờ sau giao dịch này._"
+        remaining_note = _tr("main.tg_cmd_pending.4", v=len(pending))
 
     sh.set_state(CHAT_ID, {
         "step": "await_parent",
@@ -3930,9 +3794,7 @@ async def _tg_cmd_pending():
                                       frequent_ids=frequent,
                                       include_transfer=item.get("tx_direction", "out") == "out")
     await tg.send_with_buttons(
-        f"💸 *-{sh.fmt_amount(amount, currency)}*\n"
-        f"`{md_safe(description)}`\n\n"
-        f"Khoản này thuộc mục nào? 🤔{remaining_note}",
+        _tr("main.tg_cmd_pending.5", v=sh.fmt_amount(amount, currency), v2=md_safe(description), remaining_note=remaining_note),
         buttons,
     )
 

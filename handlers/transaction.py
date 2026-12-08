@@ -5,8 +5,10 @@ from datetime import datetime
 import pytz
 from config import CHAT_ID, DAILY_BUCKET_ID, MERCHANT_NOISE_WORDS, TIMEZONE
 import sheets as sh
+from i18n.core import t
 import telegram_api as tg
 from utils import md_safe
+from i18n.core import t as _tr
 
 _LARGE_TX = 100_000  # alert threshold in VND
 
@@ -42,9 +44,9 @@ def _get_cashback_line(row_num: int) -> str:
             # Check for reason-based messages
             reasons = {l.get("reason", "") for l in tx_lines}
             if "daily_limit" in reasons:
-                return "💳 Đã hết lượt hoàn hôm nay — giao dịch này 0đ hoàn tiền."
+                return _tr("transaction.get_cashback_line.1")
             if "mcc_cap_full" in reasons:
-                return "💳 Đã đạt cap kỳ này — giao dịch này 0đ hoàn tiền."
+                return _tr("transaction.get_cashback_line.2")
             return ""
 
         # Get MCC label
@@ -59,7 +61,7 @@ def _get_cashback_line(row_num: int) -> str:
         status = tx_lines[0].get("status", "")
         status_tag = " · pending" if status == "pending" else ""
 
-        line = f"💳 +{sh.fmt_amount(cb_total)} hoàn tiền{mcc_label}{status_tag}"
+        line = _tr("transaction.get_cashback_line.3", v=sh.fmt_amount(cb_total), mcc_label=mcc_label, status_tag=status_tag)
 
         # Gate progress (U3)
         cfg = sh.get_card_config(account_id)
@@ -70,7 +72,7 @@ def _get_cashback_line(row_num: int) -> str:
                 spent = sh.eligible_spend_in_cycle(account_id, cycle)
                 if spent < gate:
                     pct = min(100, round(spent / gate * 100))
-                    line += f"\n⏳ Cổng: {sh.fmt_amount(spent)}/{sh.fmt_amount(gate)} {sh.make_bar(pct, 6)} {pct}%"
+                    line += _tr("transaction.get_cashback_line.4", v=sh.fmt_amount(spent), v2=sh.fmt_amount(gate), v3=sh.make_bar(pct, 6), pct=pct)
                 else:
                     line += " ✅"
 
@@ -155,14 +157,14 @@ async def handle_parent_selected(parts: list[str], message_id: int):
         currency = state.get("currency") or "VND"
         pending = state.get("pending_tx_queue") or []
         sh.clear_state(CHAT_ID)
-        await tg.edit_message(message_id, f"✅ Đã ghi nhận +{sh.fmt_amount(amount, currency)} (không phân loại)")
+        await tg.edit_message(message_id, _tr("transaction.handle_parent_selected.1", v=sh.fmt_amount(amount, currency)))
 
         # Preserve + surface the queued transactions
         if pending:
             preserved = sh.get_state(CHAT_ID) or {}
             sh.set_state(CHAT_ID, {**preserved, "pending_tx_queue": pending})
             await tg.send_text(
-                f"📌 Còn *{len(pending)} giao dịch* chờ phân loại. Dùng /pending để tiếp tục."
+                _tr("transaction.handle_parent_selected.2", v=len(pending))
             )
         return
 
@@ -181,7 +183,7 @@ async def handle_parent_selected(parts: list[str], message_id: int):
             "row_num": row_num,
             "message_id": message_id,
         })
-        await tg.edit_message(message_id, "📝 *Tên category mới?* _(VD: 🎮 Gaming)_")
+        await tg.edit_message(message_id, _tr("transaction.handle_parent_selected.3"))
         return
 
     sh.finalize_transaction(row_num, bucket_id, "")
@@ -193,11 +195,11 @@ async def handle_parent_selected(parts: list[str], message_id: int):
 
     prev_state = sh.get_state(CHAT_ID) or {}
     buttons    = tg.build_sub_buttons(subs, f"s_{row_num}")
-    buttons.append([{"text": "📦 Khác", "callback_data": f"s_{row_num}_other"}])
+    buttons.append([{"text": _tr("transaction.handle_parent_selected.4"), "callback_data": f"s_{row_num}_other"}])
 
     # Merge into 1 message (was 2 separate messages)
     resp = await tg.send_with_buttons(
-        f"✏️ *{sh.bucket_label(bucket_id)}* — cụ thể hơn?", buttons)
+        _tr("transaction.handle_parent_selected.5", v=sh.bucket_label(bucket_id)), buttons)
     sub_msg_id = resp.get("result", {}).get("message_id")
 
     sh.set_state(CHAT_ID, {
@@ -233,13 +235,11 @@ async def handle_transfer_selected(row_num: int, message_id: int):
     sh.clear_state(CHAT_ID)
     await tg.edit_message(
         message_id, ot.outcome_text(outcome),
-        inline_keyboard=[[{"text": "↩️ Hoàn tác", "callback_data": f"xu_{row_num}"}]],
+        inline_keyboard=[[{"text": t("xfer.btn_undo"), "callback_data": f"xu_{row_num}"}]],
     )
     if pending:
         sh.set_state(CHAT_ID, {**(sh.get_state(CHAT_ID) or {}), "pending_tx_queue": pending})
-        await tg.send_text(
-            f"📌 Còn *{len(pending)} giao dịch* chờ phân loại. Dùng /pending để tiếp tục."
-        )
+        await tg.send_text(t("xfer.pending_left", count=len(pending)))
 
 
 async def handle_transfer_undo(parts: list[str], message_id: int):
@@ -252,14 +252,14 @@ async def handle_transfer_undo(parts: list[str], message_id: int):
         return
     restored = ot.undo_transfer(row_num)
     if not restored:
-        await tg.edit_message(message_id, "ℹ️ Không có chuyển tiền nào để hoàn tác.")
+        await tg.edit_message(message_id, t("xfer.undo_none"))
         return
     # The outgoing row is unconfirmed again — ask its category the usual way.
     for r in restored:
         if _is_outgoing_row(sh.get_transaction_row(r)):
             await handle_recategorize(["recat", str(r)], message_id)
             return
-    await tg.edit_message(message_id, "↩️ Đã hoàn tác: khoản tiền vào tính lại là thu nhập.")
+    await tg.edit_message(message_id, t("xfer.undo_done"))
 
 
 async def handle_sub_selected(parts: list[str], message_id: int):
@@ -271,7 +271,7 @@ async def handle_sub_selected(parts: list[str], message_id: int):
 
     if sub_key == "other":
         sh.set_state(CHAT_ID, {**(state or {}), "step": "await_freetext", "row_num": row_num, "message_id": message_id})
-        await tg.send_text("📝 Cụ thể là gì? _(gõ tên)_")
+        await tg.send_text(_tr("transaction.handle_sub_selected.1"))
         return
 
     sub_display = sh.get_sub_label(parent, sub_key)
@@ -294,7 +294,7 @@ async def handle_inline_new_cat_name(text: str, state: dict):
     import unicodedata, re
     name = text.strip()
     if not name or len(name) > 40:
-        await tg.send_text("⚠️ Tên không hợp lệ (1-40 ký tự). Thử lại.")
+        await tg.send_text(_tr("transaction.handle_inline_new_cat_name.1"))
         return
 
     # Normalize → id (mirrors handlers/manage.py:340-346 + allocation.py)
@@ -306,7 +306,7 @@ async def handle_inline_new_cat_name(text: str, state: dict):
 
     # Reserved sentinels — would collide with callback "p_{row}_new" / "p_{row}_skip"
     if nid in ("new", "skip", "xfer"):
-        await tg.send_text(f"⚠️ Tên *{name}* trùng từ khóa hệ thống. Nhập tên khác.")
+        await tg.send_text(_tr("transaction.handle_inline_new_cat_name.2", name=name))
         return
 
     tz = pytz.timezone(TIMEZONE)
@@ -315,7 +315,7 @@ async def handle_inline_new_cat_name(text: str, state: dict):
     # Dedup against existing buckets this month
     existing = sh.get_active_buckets(month_key, force_refresh=True)
     if any(b["id"] == nid for b in existing):
-        await tg.send_text(f"⚠️ *{name}* đã tồn tại. Nhập tên khác.")
+        await tg.send_text(_tr("transaction.handle_inline_new_cat_name.3", name=name))
         return
 
     # Create as track-only — user can /allocate or /manage later to set a budget
@@ -332,7 +332,7 @@ async def handle_recategorize(parts: list[str], message_id: int):
     row_num = int(parts[1])
     row = sh.get_transaction_row(row_num)
     if not row:
-        await tg.edit_message(message_id, f"⚠️ Không tìm thấy transaction row {row_num}.")
+        await tg.edit_message(message_id, _tr("transaction.handle_recategorize.1", row_num=row_num))
         return
     amount = sh._parse_amount(row[7]) if len(row) > 7 else 0
     description = row[5] if len(row) > 5 else ""
@@ -342,13 +342,13 @@ async def handle_recategorize(parts: list[str], message_id: int):
     # one as a bucket expense would corrupt account balances.
     ledger_type = (row[17] if len(row) > 17 else "").strip().lower()
     if ledger_type in ("transfer", "cc_payment"):
-        await tg.send_text("ℹ️ Giao dịch chuyển khoản / trả thẻ có ledger riêng — không recat.")
+        await tg.send_text(_tr("transaction.handle_recategorize.2"))
         return
 
     # A cancelled row is out of the books; recategorizing it would clear
     # Confirmed and walk the user through a flow that changes nothing.
     if sh.is_cancelled(row):
-        await tg.send_text("ℹ️ Giao dịch này đã huỷ — gõ `/cancel_tx` để khôi phục trước khi sửa phân loại.")
+        await tg.send_text(_tr("transaction.handle_recategorize.3"))
         return
 
     # Capture old category BEFORE reset
@@ -385,14 +385,12 @@ async def handle_recategorize(parts: list[str], message_id: int):
     buttons = tg.build_bucket_buttons(buckets, f"p_{row_num}", include_new=True,
                                       frequent_ids=frequent,
                                       include_transfer=_is_outgoing_row(row))
-    old_label = f"\nHiện: *{old_cat_name}*" if old_cat_name else ""
+    old_label = _tr("transaction.handle_recategorize.4", old_cat_name=old_cat_name) if old_cat_name else ""
     await tg.edit_message(
         message_id,
-        f"↩️ *Đổi mục: -{sh.fmt_amount(amount, currency)}*\n"
-        f"`{md_safe(description)}`{old_label}\n\n"
-        f"Chuyển sang mục nào?"
+        _tr("transaction.handle_recategorize.5", v=sh.fmt_amount(amount, currency), v2=md_safe(description), old_label=old_label)
     )
-    await tg.send_with_buttons("Chọn category:", buttons)
+    await tg.send_with_buttons(_tr("transaction.handle_recategorize.6"), buttons)
 
 
 async def _finalize(
@@ -481,14 +479,14 @@ async def _finalize(
 
     # ── INCOMING transaction ──────────────────────────────────
     if tx_direction == "in":
-        msg = f"✅ *Ghi nhận: {parent_name}{sub_disp}*\n💚 +{sh.fmt_amount(amount, currency)}\n\n"
+        msg = _tr("transaction.finalize.1", parent_name=parent_name, sub_disp=sub_disp, v=sh.fmt_amount(amount, currency))
         if currency == "VND":
             income = sh.get_income_total(parent_category, month_key)
-            msg += f"{parent_name}: tổng nhận *{sh.fmt_amount(income)}* tháng này"
+            msg += _tr("transaction.finalize.2", parent_name=parent_name, v=sh.fmt_amount(income))
         else:
             # Foreign currency — không có tổng aggregate (mỗi currency tự có 1 dòng)
-            msg += f"_(Foreign currency — không tính vào tổng tháng)_"
-        recat_button = [[{"text": "🔄 Sai mục?", "callback_data": f"recat_{row_num}"}]]
+            msg += _tr("transaction.finalize.3")
+        recat_button = [[{"text": _tr("transaction.finalize.4"), "callback_data": f"recat_{row_num}"}]]
         await tg.send_with_buttons(msg, recat_button)
         return
 
@@ -500,8 +498,8 @@ async def _finalize(
     if currency != "VND":
         msg = f"✅ *Logged: {parent_name}{sub_disp}*\n💸 -{sh.fmt_amount(amount, currency)}\n\n"
         cur_total = bkt.get("foreign", {}).get(currency, 0.0)
-        msg += f"📊 {parent_name} ({currency}): tổng tháng này *{sh.fmt_amount(cur_total, currency)}*"
-        recat_button = [[{"text": "🔄 Sai mục?", "callback_data": f"recat_{row_num}"}]]
+        msg += _tr("transaction.finalize.5", parent_name=parent_name, currency=currency, v=sh.fmt_amount(cur_total, currency))
+        recat_button = [[{"text": _tr("transaction.finalize.6"), "callback_data": f"recat_{row_num}"}]]
         await tg.send_with_buttons(msg, recat_button)
         return
 
@@ -509,8 +507,7 @@ async def _finalize(
     # và chỉ với non-daily (daily có alert riêng dưới)
     if amount >= _LARGE_TX and not is_daily and bkt["allocated"] > 0:
         await tg.send_text(
-            f"👀 *{sh.fmt_amount(amount)} cho {parent_name}?* "
-            f"Bucket này còn *{sh.fmt_amount(bkt['remaining'])}*."
+            _tr("transaction.finalize.7", v=sh.fmt_amount(amount), parent_name=parent_name, v2=sh.fmt_amount(bkt['remaining']))
         )
 
     # Confirmation message
@@ -521,40 +518,40 @@ async def _finalize(
         pct = sh.calc_pct(day["spent"], day["cap"])
 
         msg += f"{sh.make_bar(pct)} {pct}%\n"
-        msg += f"Hôm nay: {sh.fmt_amount(day['spent'])} / {sh.fmt_amount(day['cap'])}\n"
+        msg += _tr("transaction.finalize.8", v=sh.fmt_amount(day['spent']), v2=sh.fmt_amount(day['cap']))
 
         if bkt["allocated"] > 0:
-            msg += f"Monthly bucket còn: *{sh.fmt_amount(bkt['remaining'])}*\n\n"
+            msg += _tr("transaction.finalize.9", v=sh.fmt_amount(bkt['remaining']))
         else:
-            msg += f"Tháng này: *{sh.fmt_amount(bkt['spent'])}*\n\n"
+            msg += _tr("transaction.finalize.10", v=sh.fmt_amount(bkt['spent']))
 
         if pct >= 100:
-            msg += "🔴 Vượt daily limit hôm nay."
+            msg += _tr("transaction.finalize.11")
         elif pct >= 80:
-            msg += f"🟡 Còn *{sh.fmt_amount(day['cap'] - day['spent'])}* trong ngân sách hôm nay."
+            msg += _tr("transaction.finalize.12", v=sh.fmt_amount(day['cap'] - day['spent']))
         else:
-            msg += f"💪 Còn *{sh.fmt_amount(day['cap'] - day['spent'])}* hôm nay."
+            msg += _tr("transaction.finalize.13", v=sh.fmt_amount(day['cap'] - day['spent']))
     elif bkt["allocated"] > 0:
         # Budgeted: progress bar + remaining
         pct = sh.calc_pct(bkt["spent"], bkt["allocated"])
         msg += f"{sh.make_bar(pct)} {pct}%\n"
         msg += f"{parent_name}: {sh.fmt_amount(bkt['spent'])} / {sh.fmt_amount(bkt['allocated'])}\n"
-        msg += f"Còn lại: *{sh.fmt_amount(bkt['remaining'])}*"
+        msg += _tr("transaction.finalize.14", v=sh.fmt_amount(bkt['remaining']))
 
         if bkt["remaining"] <= 0:
-            msg += "\n🔴 Bucket này đã hết."
+            msg += _tr("transaction.finalize.15")
         elif pct >= 80:
-            msg += "\n🟠 Sắp cạn — cẩn thận!"
+            msg += _tr("transaction.finalize.16")
     else:
         # Tracking-only: chỉ show tổng tháng, không judge
-        msg += f"📊 {parent_name}: tổng tháng này *{sh.fmt_amount(bkt['spent'])}*"
+        msg += _tr("transaction.finalize.17", parent_name=parent_name, v=sh.fmt_amount(bkt['spent']))
 
     # ── Compact cashback line (U2) ────────────────────────────
     cb_line = _get_cashback_line(row_num)
     if cb_line:
         msg += f"\n\n{cb_line}"
 
-    recat_buttons = [{"text": "🔄 Sai mục?", "callback_data": f"recat_{row_num}"}]
+    recat_buttons = [{"text": _tr("transaction.finalize.18"), "callback_data": f"recat_{row_num}"}]
     # Add "Sai CB" button if this tx has cashback (U2)
     if cb_line and "hoàn tiền" in cb_line:
         recat_buttons.append({"text": "❌ Sai CB", "callback_data": f"cb_learn_wrong_{row_num}"})
@@ -572,12 +569,11 @@ async def _finalize(
             new_cat = sh.bucket_label(parent_category) or parent_category
             sub_info = f" · {sub_label}" if sub_label else ""
             await tg.send_with_buttons(
-                f"💡 Rule `{existing_rule['keyword']}` hiện trỏ → *{old_cat}*.\n"
-                f"Đổi thành → *{new_cat}*{sub_info} cho lần sau?",
+                _tr("transaction.finalize.19", v=existing_rule['keyword'], old_cat=old_cat, new_cat=new_cat, sub_info=sub_info),
                 [[
-                    {"text": "✅ Đổi rule",
+                    {"text": _tr("transaction.finalize.20"),
                      "callback_data": f"lr_u_{row_num}_{parent_category}"},
-                    {"text": "❌ Giữ nguyên",
+                    {"text": _tr("transaction.finalize.21"),
                      "callback_data": f"lr_n_{row_num}"},
                 ]],
             )
@@ -588,12 +584,11 @@ async def _finalize(
                 cat_name = sh.bucket_label(parent_category) or parent_category
                 sub_info = f" · {sub_label}" if sub_label else ""
                 await tg.send_with_buttons(
-                    f"💡 Tạo rule `{suggested_kw}` → *{cat_name}*{sub_info} "
-                    f"cho lần sau?",
+                    _tr("transaction.finalize.22", suggested_kw=suggested_kw, cat_name=cat_name, sub_info=sub_info),
                     [[
-                        {"text": "✅ Tạo rule",
+                        {"text": _tr("transaction.finalize.23"),
                          "callback_data": f"lr_y_{row_num}_{parent_category}"},
-                        {"text": "❌ Không",
+                        {"text": _tr("transaction.finalize.24"),
                          "callback_data": f"lr_n_{row_num}"},
                     ]],
                 )
@@ -603,7 +598,7 @@ async def _finalize(
         preserved = sh.get_state(CHAT_ID) or {}
         sh.set_state(CHAT_ID, {**preserved, "pending_tx_queue": pending})
         await tg.send_text(
-            f"📌 Còn *{len(pending)} giao dịch* chờ phân loại. Dùng /pending để tiếp tục."
+            _tr("transaction.finalize.25", v=len(pending))
         )
 
 
@@ -648,7 +643,7 @@ async def handle_learn_rule(parts: list[str], message_id: int):
     action = parts[1]
 
     if action == "n":
-        await tg.edit_message(message_id, "👌 OK, giữ nguyên.")
+        await tg.edit_message(message_id, _tr("transaction.handle_learn_rule.1"))
         return
 
     if action not in ("y", "u") or len(parts) < 4:
@@ -668,21 +663,20 @@ async def handle_learn_rule(parts: list[str], message_id: int):
         # UPDATE existing rule to point to the new category
         existing = sh.match_keyword_rule(description)
         if not existing or not existing.get("row_num"):
-            await tg.edit_message(message_id, "⚠️ Không tìm thấy rule cũ.")
+            await tg.edit_message(message_id, _tr("transaction.handle_learn_rule.2"))
             return
 
         sh.update_keyword_rule(existing["row_num"], bucket_id=bucket_id, sub_label=sub_label)
         await tg.edit_message(
             message_id,
-            f"✅ Rule `{existing['keyword']}` đã đổi → *{cat_name}*{sub_info}\n"
-            f"Lần sau sẽ tự phân loại đúng."
+            _tr("transaction.handle_learn_rule.3", v=existing['keyword'], cat_name=cat_name, sub_info=sub_info)
         )
         return
 
     # action == "y": CREATE new rule
     keyword = _extract_keyword(description)
     if not keyword:
-        await tg.edit_message(message_id, "⚠️ Không tìm được keyword phù hợp.")
+        await tg.edit_message(message_id, _tr("transaction.handle_learn_rule.4"))
         return
 
     added = sh.add_keyword_rule(keyword, bucket_id, sub_label)
@@ -690,11 +684,10 @@ async def handle_learn_rule(parts: list[str], message_id: int):
     if added:
         await tg.edit_message(
             message_id,
-            f"✅ Rule mới: `{keyword}` → *{cat_name}*{sub_info}\n"
-            f"Lần sau giao dịch có `{keyword}` sẽ tự phân loại."
+            _tr("transaction.handle_learn_rule.5", keyword=keyword, cat_name=cat_name, sub_info=sub_info)
         )
     else:
         await tg.edit_message(
             message_id,
-            f"ℹ️ Rule `{keyword}` → *{cat_name}* đã tồn tại."
+            _tr("transaction.handle_learn_rule.6", keyword=keyword, cat_name=cat_name)
         )
