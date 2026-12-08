@@ -550,6 +550,7 @@ async def _handle_transaction(payload: dict, *, trusted_email: bool,
         # is out of scope for the tracking goal.
         await tg.send_text(
             f"💚 *+{sh.fmt_amount(amount, currency)} vừa vào tài khoản!*\n"
+            f"{_account_line_tg(resolved_account_id)}"
             f"`{md_safe(description)}`"
         )
 
@@ -568,7 +569,8 @@ async def _handle_transaction(payload: dict, *, trusted_email: bool,
         if ZALO_ENABLED and ZALO_CHAT_ID:
             try:
                 await messenger.send_text(
-                    f"+{sh.fmt_amount(amount, currency)} vừa vào tài khoản!\n{description}",
+                    f"+{sh.fmt_amount(amount, currency)} vừa vào tài khoản!\n"
+                    f"{_account_line_plain(resolved_account_id)}{description}",
                     channel="zalo",
                     recipient_id=ZALO_CHAT_ID,
                 )
@@ -635,6 +637,7 @@ async def _handle_transaction(payload: dict, *, trusted_email: bool,
                 tx_date=tx_date,
                 tx_direction="out",
                 currency=currency,
+                account_id=resolved_account_id,
             )
             if resolved.status == "new_identifier":
                 await prompt_new_account(resolved.source_key, resolved.identifier, row_num)
@@ -709,6 +712,7 @@ async def _handle_transaction(payload: dict, *, trusted_email: bool,
                 else "Hoàn tất thao tác hiện tại rồi dùng /pending để phân loại.")
         await tg.send_text(
             f"💸 *-{sh.fmt_amount(amount, currency)}*\n"
+            f"{_account_line_tg(resolved_account_id)}"
             f"`{md_safe(description)}`\n\n"
             f"📌 _Giao dịch đã ghi nhận. {hint}_"
         )
@@ -726,6 +730,7 @@ async def _handle_transaction(payload: dict, *, trusted_email: bool,
 
         await tg.send_with_buttons(
             f"💸 *-{sh.fmt_amount(amount, currency)}*\n"
+            f"{_account_line_tg(resolved_account_id)}"
             f"`{md_safe(description)}`\n\n"
             f"Khoản này thuộc mục nào? 🤔",
             buttons,
@@ -758,6 +763,7 @@ async def _handle_transaction(payload: dict, *, trusted_email: bool,
                 await messenger.send_text(
                     f"Có thêm giao dịch cần phân loại:\n"
                     f"-{sh.fmt_amount(amount, currency)}\n"
+                    f"{_account_line_plain(resolved_account_id)}"
                     f"{description}\n\n"
                     "Mình đã xếp hàng sau giao dịch hiện tại.",
                     channel="zalo",
@@ -772,6 +778,7 @@ async def _handle_transaction(payload: dict, *, trusted_email: bool,
                 zq.park(ZALO_CHAT_ID, item)
                 await messenger.send_text(
                     f"💸 -{sh.fmt_amount(amount, currency)}\n"
+                    f"{_account_line_plain(resolved_account_id)}"
                     f"{description}\n\n"
                     "Giao dịch đã ghi nhận. Hoàn tất thao tác hiện tại rồi "
                     "gửi /pending để phân loại.",
@@ -780,7 +787,8 @@ async def _handle_transaction(payload: dict, *, trusted_email: bool,
                 )
             else:
                 await messenger.send_with_buttons(
-                    f"-{sh.fmt_amount(amount, currency)}\n{description}\n\nKhoản này thuộc mục nào?",
+                    f"-{sh.fmt_amount(amount, currency)}\n{_account_line_plain(resolved_account_id)}"
+                    f"{description}\n\nKhoản này thuộc mục nào?",
                     buttons,
                     channel="zalo",
                     recipient_id=ZALO_CHAT_ID,
@@ -956,6 +964,21 @@ async def _ask_cashback_learn(account_id: str, row_num: int):
 
 
 
+def _account_name(account_id: str) -> str:
+    """Display name of the account a transaction belongs to; a stable fallback
+    when it is not known yet (the onboarding prompt that follows asks for it)."""
+    acc = sh.find_account_by_id(account_id) if account_id else None
+    return (acc or {}).get("name") or "chưa xác định"
+
+
+def _account_line_tg(account_id: str) -> str:
+    return f"🏦 {md_safe(_account_name(account_id))}\n"
+
+
+def _account_line_plain(account_id: str) -> str:
+    return f"🏦 {_account_name(account_id)}\n"
+
+
 async def _auto_categorize(
     *,
     row_num: int,
@@ -967,6 +990,7 @@ async def _auto_categorize(
     tx_date,
     tx_direction: str,
     currency: str = "VND",
+    account_id: str = "",
 ):
     """Finalize a transaction automatically when a keyword rule matched.
 
@@ -983,7 +1007,8 @@ async def _auto_categorize(
 
     notice = (
         f"🤖 {sign}{sh.fmt_amount(amount, currency)} → "
-        f"*{bucket_name}*{sub_disp} (`{matched_keyword}`)"
+        f"*{bucket_name}*{sub_disp} (`{matched_keyword}`)\n"
+        f"{_account_line_tg(account_id).rstrip()}"
     )
     await tg.send_text(notice)
 
@@ -991,7 +1016,8 @@ async def _auto_categorize(
     if ZALO_ENABLED and ZALO_CHAT_ID:
         try:
             await messenger.send_text(
-                f"🤖 {sign}{sh.fmt_amount(amount, currency)} → {bucket_name}{sub_disp} ({matched_keyword})",
+                f"🤖 {sign}{sh.fmt_amount(amount, currency)} → {bucket_name}{sub_disp} ({matched_keyword})\n"
+                f"{_account_line_plain(account_id).rstrip()}",
                 channel="zalo",
                 recipient_id=ZALO_CHAT_ID,
             )

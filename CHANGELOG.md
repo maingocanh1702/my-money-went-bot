@@ -186,6 +186,10 @@ Owner guides are in `docs/noti/` (Vietnamese). New settings: `NOTI_SECRET`,
 ## Unreleased
 
 ### Added
+- **Which account, on every transaction notice.** The income notice, the category
+  picker (including its queued and parked variants) and the keyword auto-categorize
+  notice now carry a "🏦 <account name>" line on Telegram and Zalo. An account the
+  bot does not know yet shows "chưa xác định".
 - **Transfers between your own accounts.** Outgoing transactions get a
   "🔁 Chuyển tiền giữa các tài khoản" button in the category picker (Telegram
   and Zalo). Choosing it flags the row as a transfer and pairs it with the
