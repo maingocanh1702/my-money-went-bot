@@ -1,5 +1,6 @@
 import httpx
 from config import BOT_TOKEN, CHAT_ID
+from i18n.core import t as _tr
 
 BASE = f"https://api.telegram.org/bot{BOT_TOKEN}"
 
@@ -96,26 +97,29 @@ async def answer_callback(callback_id: str):
 
 async def set_my_commands():
     commands = [
-        {"command": "report",   "description": "📊 Chi tiêu theo account + category (tuần/tháng/quý/năm)"},
-        {"command": "today",    "description": "🍜 Hôm nay tiêu bao nhiêu?"},
-        {"command": "accounts", "description": "🏦 List accounts / add mới"},
-        {"command": "manage",   "description": "⚙️ Sửa/xóa categories"},
-        {"command": "keywords", "description": "🔑 Auto-phân loại theo keyword"},
-        {"command": "allocate", "description": "💰 (Optional) đặt budget"},
-        {"command": "cashback", "description": "💳 Cashback thẻ tín dụng (rule, MCC, kỳ TT)"},
-        {"command": "recat",    "description": "↩️ Sửa phân loại giao dịch cũ"},
-        {"command": "cancel_tx", "description": "🚫 Huỷ giao dịch — hoàn hạn mức + cashback"},
-        {"command": "pending",  "description": "📌 Phân loại giao dịch đang chờ"},
-        {"command": "transfer", "description": "🔁 Chuyển tiền giữa các account"},
-        {"command": "cc",       "description": "💳 Ghi nhận trả thẻ tín dụng"},
-        {"command": "lang",     "description": "🌐 Đổi ngôn ngữ vi/en"},
-        {"command": "cancel",   "description": "❌ Hủy thao tác đang làm dở"},
-        {"command": "help",     "description": "❓ Danh sách lệnh"},
+        {"command": "report",   "description": _tr("telegram_api.set_my_commands.1")},
+        {"command": "today",    "description": _tr("telegram_api.set_my_commands.2")},
+        {"command": "accounts", "description": _tr("telegram_api.set_my_commands.3")},
+        {"command": "manage",   "description": _tr("telegram_api.set_my_commands.4")},
+        {"command": "keywords", "description": _tr("telegram_api.set_my_commands.5")},
+        {"command": "allocate", "description": _tr("telegram_api.set_my_commands.6")},
+        {"command": "cashback", "description": _tr("telegram_api.set_my_commands.7")},
+        {"command": "recat",    "description": _tr("telegram_api.set_my_commands.8")},
+        {"command": "cancel_tx", "description": _tr("telegram_api.set_my_commands.9")},
+        {"command": "pending",  "description": _tr("telegram_api.set_my_commands.10")},
+        {"command": "transfer", "description": _tr("telegram_api.set_my_commands.11")},
+        {"command": "cc",       "description": _tr("telegram_api.set_my_commands.12")},
+        {"command": "lang",     "description": _tr("telegram_api.set_my_commands.13")},
+        {"command": "cancel",   "description": _tr("telegram_api.set_my_commands.14")},
+        {"command": "help",     "description": _tr("telegram_api.set_my_commands.15")},
     ]
     await _client.post(f"{BASE}/setMyCommands", json={"commands": commands})
 
 
-TRANSFER_BUTTON_TEXT = "🔁 Chuyển tiền giữa các tài khoản"
+def transfer_button_text() -> str:
+    """Label of the own-account transfer button, in the chosen language."""
+    from i18n.core import t
+    return "🔁 " + t("xfer.label")
 
 
 def build_bucket_buttons(buckets: list[dict], prefix: str, include_new: bool = False,
@@ -156,7 +160,7 @@ def build_bucket_buttons(buckets: list[dict], prefix: str, include_new: bool = F
     ]
     rows += [rest_buttons[i:i+2] for i in range(0, len(rest_buttons), 2)]
     if include_transfer:
-        rows.append([{"text": TRANSFER_BUTTON_TEXT, "callback_data": f"{prefix}_xfer"}])
+        rows.append([{"text": transfer_button_text(), "callback_data": f"{prefix}_xfer"}])
     if include_new:
         rows.append([{"text": "➕ New category", "callback_data": f"{prefix}_new"}])
     return rows

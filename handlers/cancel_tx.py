@@ -20,6 +20,7 @@ import pytz
 
 import sheets as sh
 from config import TIMEZONE
+from i18n.core import t as _tr
 
 # How far back a transaction may be cancelled. Anything older is almost
 # certainly already settled on a closed statement, where giving back cap would
@@ -55,7 +56,7 @@ def describe(row: list) -> dict:
     """Summarize a sheet row for the confirmation screen."""
     return {
         "date": row[1] if len(row) > 1 else "",
-        "description": (row[5] if len(row) > 5 else "").strip() or "(không có mô tả)",
+        "description": (row[5] if len(row) > 5 else "").strip() or _tr("cancel_tx.describe.1"),
         "amount": sh._parse_amount(row[7]) if len(row) > 7 else 0.0,
         "currency": sh.row_currency(row),
         "account_id": (row[16] if len(row) > 16 else "").strip(),

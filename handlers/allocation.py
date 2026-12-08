@@ -5,6 +5,7 @@ from config import CHAT_ID
 import sheets as sh
 import telegram_api as tg
 from i18n.core import t
+from i18n.core import t as _tr
 
 
 async def start_monthly_allocation(from_cron: bool = False):
@@ -43,9 +44,7 @@ async def start_monthly_allocation(from_cron: bool = False):
         total_alloc = sum(b["allocated"] for b in budgeted)
 
         msg = (
-            f"💰 *Budget tháng mới — {month_key}*\n\n"
-            f"{t('al.prev_hint', month=prev_key)} *{sh.fmt_amount(total_alloc)}*\n\n"
-            f"_⏰ 1h → auto-keep {prev_key}._"
+            _tr("allocation.start_monthly_allocation.1", month_key=month_key, v=t('al.prev_hint', month=prev_key), v2=sh.fmt_amount(total_alloc), prev_key=prev_key)
         )
 
         sh.set_state(CHAT_ID, {

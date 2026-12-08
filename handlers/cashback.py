@@ -24,6 +24,8 @@ import telegram_api as tg
 import messenger
 from i18n.core import t
 from card_templates import list_templates, load_template
+from i18n.core import t as _tr
+from i18n.core import LazyMap as _LazyMap
 
 
 # ════════════════════════════════════════════════════════════════
@@ -169,8 +171,8 @@ def mcc_pattern_overview_text(account_id: str | None = None) -> str:
     mcc_map = sh.get_mcc_map()
     skipped = [p.upper() for p in sh.get_mcc_exclusions() if p]
     if not mcc_map:
-        head = "🏷️ *MCC Map*\n\n_Chưa có pattern nào._ Seed template hoặc thêm thủ công."
-        return head + (f"\n\n🚫 *Không hoàn tiền*: {', '.join(sorted(skipped))}" if skipped else "")
+        head = _tr("cashback.mcc_pattern_overview_text.1")
+        return head + (_tr("cashback.mcc_pattern_overview_text.2", v=', '.join(sorted(skipped))) if skipped else "")
 
     # Build emoji map from rules of the given card (dynamic, not hardcoded)
     emoji_by_mcc = _get_emoji_map(account_id) if account_id else {}
@@ -199,7 +201,7 @@ def mcc_pattern_overview_text(account_id: str | None = None) -> str:
         # Without this you cannot unskip anything: the exclusion list is
         # invisible everywhere else, so a decision made by one tap months ago
         # has no way of being found again.
-        lines.append(f"🚫 *Không hoàn tiền* ({len(skipped)}): {', '.join(sorted(skipped))}")
+        lines.append(_tr("cashback.mcc_pattern_overview_text.3", v=len(skipped), v2=', '.join(sorted(skipped))))
     return "\n".join(lines)
 
 
@@ -276,7 +278,7 @@ def card_overview_text(account_id: str) -> str:
                     elif earned > 0:
                         lines.append(f"{label}: {sh.fmt_amount(earned)}{limit_tag}")
                     else:
-                        lines.append(f"{label}: 0đ{limit_tag}")
+                        lines.append(_tr("cashback.card_overview_text.1", label=label, limit_tag=limit_tag))
                     if npat == 0:
                         lines.append(t("cb.pat_warn"))
 
@@ -362,12 +364,12 @@ async def _tg_card_view(account_id: str, message_id: int | None = None):
     msg = card_overview_text(account_id)
     buttons = [
         [{"text": "🌱 Seed Template", "callback_data": f"cb_tpl_{account_id}"},
-         {"text": "🔄 Tính lại", "callback_data": f"cb_rcmp_{account_id}"}],
-        [{"text": "📋 Quy tắc", "callback_data": f"cb_rules_{account_id}"},
+         {"text": _tr("cashback.tg_card_view.1"), "callback_data": f"cb_rcmp_{account_id}"}],
+        [{"text": _tr("cashback.tg_card_view.2"), "callback_data": f"cb_rules_{account_id}"},
          {"text": "🏷️ MCC", "callback_data": f"cb_mcc_{account_id}"},
-         {"text": "⚙️ Cài đặt", "callback_data": f"cb_cfg_{account_id}"}],
-        [{"text": "📅 Kỳ TT", "callback_data": f"cb_cyc_{account_id}"}],
-        [{"text": "← Quay lại", "callback_data": "cb_back"}],
+         {"text": _tr("cashback.tg_card_view.3"), "callback_data": f"cb_cfg_{account_id}"}],
+        [{"text": _tr("cashback.tg_card_view.4"), "callback_data": f"cb_cyc_{account_id}"}],
+        [{"text": _tr("cashback.tg_card_view.5"), "callback_data": "cb_back"}],
     ]
     if message_id:
         await tg.edit_message(message_id, msg)
@@ -380,16 +382,16 @@ async def _tg_list_templates():
     """List available card templates."""
     names = list_templates()
     if not names:
-        await tg.send_text("Chưa có template nào.")
+        await tg.send_text(_tr("cashback.tg_list_templates.1"))
         return
-    lines = ["📋 *Card Templates* — dùng `/cashback seed <template> [cc_id]`\n"]
+    lines = [_tr("cashback.tg_list_templates.2")]
     for name in names:
         try:
             tpl = load_template(name)
             lines.append(f"• `{name}` — {tpl.card_name} ({tpl.bank})")
             lines.append(f"  {tpl.description}")
         except Exception:
-            lines.append(f"• `{name}` — ⚠️ lỗi load")
+            lines.append(_tr("cashback.tg_list_templates.3", name=name))
     await tg.send_text("\n".join(lines))
 
 
@@ -451,9 +453,9 @@ async def handle_cashback_callback(parts: list, message_id: int):
             [{"text": f"🌱 {n}", "callback_data": f"cb_seedtpl_{account_id}_{n}"}]
             for n in names
         ]
-        buttons.append([{"text": "← Quay lại", "callback_data": f"cb_card_{account_id}"}])
-        await tg.edit_message(message_id, "Chọn template để seed:")
-        await tg.send_with_buttons("Chọn template:", buttons)
+        buttons.append([{"text": _tr("cashback.handle_cashback_callback.1"), "callback_data": f"cb_card_{account_id}"}])
+        await tg.edit_message(message_id, _tr("cashback.handle_cashback_callback.2"))
+        await tg.send_with_buttons(_tr("cashback.handle_cashback_callback.3"), buttons)
     elif action == "seedtpl":
         # cb_seedtpl_{account_id}_{template_name} — rejoin rest after account_id
         # account_id and template_name are both in parts[2:]; template is the last part
@@ -466,14 +468,14 @@ async def handle_cashback_callback(parts: list, message_id: int):
                 account_id = all_parts[:-(len(n) + 1)]
                 break
         if not tpl_name:
-            await tg.edit_message(message_id, "Template không hợp lệ.")
+            await tg.edit_message(message_id, _tr("cashback.handle_cashback_callback.4"))
             return
         res = seed_from_template(account_id, tpl_name)
         if res["ok"]:
             await tg.edit_message(message_id,
                                  f"✅ Seeded `{tpl_name}`: {res['rules']} rule, {res['patterns']} pattern.")
         else:
-            await tg.edit_message(message_id, f"❌ Seed thất bại: {res.get('error', 'unknown')}")
+            await tg.edit_message(message_id, _tr("cashback.handle_cashback_callback.5", v=res.get('error', 'unknown')))
         await _tg_card_view(account_id)
     elif action == "seed":
         # Legacy: cb_seed_{account_id} → seed cake_freedom
@@ -522,13 +524,12 @@ async def handle_cashback_callback(parts: list, message_id: int):
                 from card_templates import invalidate_cache
                 invalidate_cache()
                 await tg.send_text(
-                    f"💾 *Đã lưu template* `{saved}`\n\n"
-                    f"Dùng lại: `/cashback seed {saved}`"
+                    _tr("cashback.handle_cashback_callback.6", saved=saved)
                 )
             else:
                 await tg.send_text("❌ Validation failed.")
         else:
-            await tg.send_text("❌ Thẻ chưa có cashback config.")
+            await tg.send_text(_tr("cashback.handle_cashback_callback.7"))
 
 
 # ── Config wizard (rate / min_eligible_spend / alert_pct) ─────────
@@ -611,14 +612,7 @@ async def handle_cashback_cycle_input(text: str, state: dict):
 async def _tg_mcc_prompt(account_id: str):
     sh.set_state(CHAT_ID, {"step": "cb_mcc", "account_id": account_id})
     await tg.send_text(
-        mcc_pattern_overview_text(account_id) + "\n\n"
-        "➕ Thêm / đổi MCC: `<pattern> <mcc> [label]` (vd `WINMART 5411 Siêu thị`).\n"
-        "   Pattern đã có sẽ được trỏ sang MCC mới.\n"
-        "✏️ Đổi tên keyword: `ren <cũ> <mới>` (vd `ren WIMART WINMART`) — giữ nguyên MCC.\n"
-        "🗑️ Xoá: `del <pattern>` (vd `del WINMART`).\n"
-        "🚫 Không hoàn tiền: `skip <pattern>` · bỏ chặn: `unskip <pattern>`.\n"
-        "MCC phải là 4 chữ số. Pattern là substring khớp mô tả giao dịch "
-        "(không phân biệt hoa/thường, không phân biệt dấu)."
+        mcc_pattern_overview_text(account_id) + _tr("cashback.tg_mcc_prompt.1")
     )
 
 
@@ -804,7 +798,7 @@ async def _tg_rules_list(account_id: str):
         await tg.send_text(t("cb.rules_empty"))
     buttons = [[{"text": f"{r['rule_name']} (MCC {r['match_value']})",
                  "callback_data": f"cb_rule_{r['rule_id']}"}] for r in rules]
-    buttons.append([{"text": "➕ Thêm rule", "callback_data": f"cb_addr_{account_id}"}])
+    buttons.append([{"text": _tr("cashback.tg_rules_list.1"), "callback_data": f"cb_addr_{account_id}"}])
     buttons.append([{"text": t("btn.back"), "callback_data": f"cb_card_{account_id}"}])
     await tg.send_with_buttons(t("cb.rules_title"), buttons)
 
@@ -815,12 +809,12 @@ async def _tg_rule_detail(rule_id: str):
         await tg.send_text(t("cb.rule_not_found"))
         return
     buttons = [
-        [{"text": "✏️ Tên", "callback_data": f"cb_rfn_{rule_id}"},
+        [{"text": _tr("cashback.tg_rule_detail.1"), "callback_data": f"cb_rfn_{rule_id}"},
          {"text": "💰 Cap", "callback_data": f"cb_rfc_{rule_id}"}],
-        [{"text": "🔢 Max tx/ngày", "callback_data": f"cb_rfm_{rule_id}"},
+        [{"text": _tr("cashback.tg_rule_detail.2"), "callback_data": f"cb_rfm_{rule_id}"},
          {"text": "％ Rate", "callback_data": f"cb_rfr_{rule_id}"}],
-        [{"text": "🗑️ Xoá", "callback_data": f"cb_rdel_{rule_id}"}],
-        [{"text": "← Quy tắc", "callback_data": f"cb_rules_{r['account_id']}"}],
+        [{"text": _tr("cashback.tg_rule_detail.3"), "callback_data": f"cb_rdel_{rule_id}"}],
+        [{"text": _tr("cashback.tg_rule_detail.4"), "callback_data": f"cb_rules_{r['account_id']}"}],
     ]
     await tg.send_with_buttons(rule_detail_text(rule_id), buttons)
 
@@ -845,11 +839,11 @@ async def handle_cashback_rule_edit_input(text: str, state: dict):
 async def _tg_rule_delete_confirm(rule_id: str):
     r = _find_rule(rule_id)
     if not r:
-        await tg.send_text("⚠️ Rule không tồn tại.")
+        await tg.send_text(_tr("cashback.tg_rule_delete_confirm.1"))
         return
     buttons = [[
-        {"text": "🗑️ Xác nhận xoá", "callback_data": f"cb_rdok_{rule_id}"},
-        {"text": "Huỷ", "callback_data": f"cb_rule_{rule_id}"},
+        {"text": _tr("cashback.tg_rule_delete_confirm.2"), "callback_data": f"cb_rdok_{rule_id}"},
+        {"text": _tr("cashback.tg_rule_delete_confirm.3"), "callback_data": f"cb_rule_{rule_id}"},
     ]]
     await tg.send_with_buttons(
         t("cb.rule_delete_confirm", rid=f"{r['rule_name']} (MCC {r['match_value']})"), buttons)
@@ -903,17 +897,13 @@ _SETUP_STEPS = [
     "cb_setup_mcc",       # "Thêm MCC: <code> <tên> [rate] [daily_limit]. Gõ 'done' khi xong"
 ]
 
-_SETUP_PROMPTS = {
-    "cb_setup_rate":   "💰 Rate hoàn tiền mặc định? (VD: `0.05` = 5%, `0.20` = 20%)",
-    "cb_setup_cap":    "📊 Cap mỗi MCC/kỳ? (VD: `200000` = 200kđ)",
-    "cb_setup_gate":   "🚧 Cổng kích hoạt (chi tiêu tối thiểu/kỳ để được hoàn)?\nGõ `0` nếu không có.",
-    "cb_setup_period":  "📆 Kỳ tính cap:\n`1` = Statement cycle (kỳ sao kê)\n`2` = Calendar month (tháng dương lịch)",
-    "cb_setup_mcc":    ("➕ Thêm MCC rule. Gõ theo format:\n"
-                        "`<mcc_code> <tên> [rate] [daily_limit]`\n\n"
-                        "VD: `5411 Siêu_thị 0.02 1`\n"
-                        "VD: `5262 TMDT` (rate kế thừa, không giới hạn)\n\n"
-                        "Gõ `done` khi xong."),
-}
+_SETUP_PROMPTS = _LazyMap({
+    "cb_setup_rate": "cashback.setup.rate",
+    "cb_setup_cap": "cashback.setup.cap",
+    "cb_setup_gate": "cashback.setup.gate",
+    "cb_setup_period": "cashback.setup.period",
+    "cb_setup_mcc": "cashback.setup.mcc",
+})
 
 
 async def _tg_setup_start(args: list):
@@ -924,12 +914,12 @@ async def _tg_setup_start(args: list):
         if len(cards) == 1:
             account_id = cards[0]["id"]
         elif not cards:
-            await tg.send_text("Chưa có thẻ tín dụng. Dùng /accounts để thêm.")
+            await tg.send_text(_tr("cashback.tg_setup_start.1"))
             return
         else:
             buttons = [[{"text": f"💳 {c['name']}", "callback_data": f"cb_setup_pick_{c['id']}"}]
                        for c in cards]
-            await tg.send_with_buttons("🔧 Chọn thẻ để setup cashback:", buttons)
+            await tg.send_with_buttons(_tr("cashback.tg_setup_start.2"), buttons)
             return
     await _setup_begin(account_id)
 
@@ -961,7 +951,7 @@ async def handle_cashback_setup_input(text: str, state: dict):
             if not 0 < rate <= 1:
                 raise ValueError
         except ValueError:
-            await tg.send_text("❌ Rate phải là số 0-1 (VD: 0.05 = 5%). Thử lại:")
+            await tg.send_text(_tr("cashback.handle_cashback_setup_input.1"))
             return
         setup["rate"] = rate
         sh.set_state(CHAT_ID, {"step": "cb_setup_cap", "account_id": account_id, "setup": setup})
@@ -973,7 +963,7 @@ async def handle_cashback_setup_input(text: str, state: dict):
             if cap < 0:
                 raise ValueError
         except ValueError:
-            await tg.send_text("❌ Cap phải là số ≥ 0. Thử lại:")
+            await tg.send_text(_tr("cashback.handle_cashback_setup_input.2"))
             return
         setup["cap"] = cap
         sh.set_state(CHAT_ID, {"step": "cb_setup_gate", "account_id": account_id, "setup": setup})
@@ -985,7 +975,7 @@ async def handle_cashback_setup_input(text: str, state: dict):
             if gate < 0:
                 raise ValueError
         except ValueError:
-            await tg.send_text("❌ Gate phải là số ≥ 0. Thử lại:")
+            await tg.send_text(_tr("cashback.handle_cashback_setup_input.3"))
             return
         setup["gate"] = gate
         sh.set_state(CHAT_ID, {"step": "cb_setup_period", "account_id": account_id, "setup": setup})
@@ -997,7 +987,7 @@ async def handle_cashback_setup_input(text: str, state: dict):
         elif raw == "2":
             setup["period"] = "calendar_month"
         else:
-            await tg.send_text("❌ Gõ `1` hoặc `2`. Thử lại:")
+            await tg.send_text(_tr("cashback.handle_cashback_setup_input.4"))
             return
         setup["rules"] = []
         sh.set_state(CHAT_ID, {"step": "cb_setup_mcc", "account_id": account_id, "setup": setup})
@@ -1010,7 +1000,7 @@ async def handle_cashback_setup_input(text: str, state: dict):
         # Parse: <mcc> <name> [rate] [daily_limit]
         parts = raw.split()
         if len(parts) < 2:
-            await tg.send_text("❌ Cần ít nhất: `<mcc> <tên>`. Thử lại:")
+            await tg.send_text(_tr("cashback.handle_cashback_setup_input.5"))
             return
         mcc_code = parts[0]
         mcc_name = parts[1].replace("_", " ")
@@ -1035,8 +1025,7 @@ async def handle_cashback_setup_input(text: str, state: dict):
         sh.set_state(CHAT_ID, {"step": "cb_setup_mcc", "account_id": account_id, "setup": setup})
         count = len(setup["rules"])
         await tg.send_text(
-            f"✅ Đã thêm MCC {mcc_code} ({mcc_name}). Tổng: {count} rule.\n"
-            f"Tiếp tục thêm hoặc gõ `done` để hoàn tất."
+            _tr("cashback.handle_cashback_setup_input.6", mcc_code=mcc_code, mcc_name=mcc_name, count=count)
         )
 
 
@@ -1049,7 +1038,7 @@ async def _setup_finish(account_id: str, setup: dict):
     rules = setup.get("rules", [])
 
     if not rules:
-        await tg.send_text("❌ Chưa thêm MCC nào. Dùng `/cashback setup` lại.")
+        await tg.send_text(_tr("cashback.setup_finish.1"))
         sh.set_state(CHAT_ID, {"step": None})
         return
 
@@ -1082,12 +1071,7 @@ async def _setup_finish(account_id: str, setup: dict):
     sh.set_state(CHAT_ID, {"step": None})
 
     summary = (
-        f"✅ *Setup hoàn tất!*\n\n"
-        f"💰 Rate: {rate*100:.0f}%\n"
-        f"📊 Cap/MCC/kỳ: {sh.fmt_amount(cap)}\n"
-        f"🚧 Cổng: {sh.fmt_amount(gate)}\n"
-        f"📆 Kỳ: {period}\n"
-        f"📋 Rules: {written}\n"
+        _tr("cashback.setup_finish.2", v=rate*100, v2=sh.fmt_amount(cap), v3=sh.fmt_amount(gate), period=period, written=written)
     )
     await tg.send_text(summary)
 
@@ -1099,8 +1083,7 @@ async def _setup_finish(account_id: str, setup: dict):
             from card_templates import invalidate_cache
             invalidate_cache()
             await tg.send_text(
-                f"💾 Đã lưu template `{tpl.card_id}` → có thể dùng lại với:\n"
-                f"`/cashback seed {tpl.card_id}`"
+                _tr("cashback.setup_finish.3", card_id=tpl.card_id)
             )
 
     await _tg_card_view(account_id)
@@ -1116,11 +1099,11 @@ async def _tg_export(args: list):
         if len(cards) == 1:
             account_id = cards[0]["id"]
         else:
-            await tg.send_text("Dùng: `/cashback export <cc_id>`")
+            await tg.send_text(_tr("cashback.tg_export.1"))
             return
     tpl = _build_template_from_card(account_id)
     if not tpl:
-        await tg.send_text(f"❌ Thẻ `{account_id}` chưa có cashback config.")
+        await tg.send_text(_tr("cashback.tg_export.2", account_id=account_id))
         return
     from card_templates import export_template
     yaml_str = export_template(tpl)
@@ -1131,7 +1114,7 @@ async def _tg_export(args: list):
     if saved_path:
         from card_templates import invalidate_cache
         invalidate_cache()
-        save_msg = f"\n💾 Đã lưu: `{saved_path}`\n"
+        save_msg = _tr("cashback.tg_export.3", saved_path=saved_path)
 
     await tg.send_text(
         f"📤 *Export cashback config* — `{account_id}`\n"
@@ -1256,17 +1239,17 @@ async def _tg_savetemplate(args: list):
         if len(cards) == 1:
             account_id = cards[0]["id"]
         elif not cards:
-            await tg.send_text("Chưa có thẻ tín dụng nào.")
+            await tg.send_text(_tr("cashback.tg_savetemplate.1"))
             return
         else:
             buttons = [[{"text": f"💳 {c['name']}", "callback_data": f"cb_savetpl_{c['id']}"}]
                        for c in cards]
-            await tg.send_with_buttons("💾 Chọn thẻ để lưu template:", buttons)
+            await tg.send_with_buttons(_tr("cashback.tg_savetemplate.2"), buttons)
             return
 
     tpl = _build_template_from_card(account_id)
     if not tpl:
-        await tg.send_text(f"❌ Thẻ `{account_id}` chưa có cashback config.")
+        await tg.send_text(_tr("cashback.tg_savetemplate.3", account_id=account_id))
         return
 
     saved = _save_template_to_disk(tpl, template_name)
@@ -1274,12 +1257,10 @@ async def _tg_savetemplate(args: list):
         from card_templates import invalidate_cache
         invalidate_cache()
         await tg.send_text(
-            f"💾 *Đã lưu template* `{saved}`\n\n"
-            f"Dùng lại: `/cashback seed {saved}`\n"
-            f"Xem tất cả: `/cashback templates`"
+            _tr("cashback.tg_savetemplate.4", saved=saved)
         )
     else:
-        await tg.send_text("❌ Không thể lưu template (validation failed).")
+        await tg.send_text(_tr("cashback.tg_savetemplate.5"))
 
 
 # ════════════════════════════════════════════════════════════════
@@ -1299,12 +1280,12 @@ async def zalo_start_cashback(chat_id: str, text: str, zalo_state_key: str):
         if not account_id and len(cards) == 1:
             account_id = cards[0]["id"]
         if not account_id:
-            await _zalo_send(chat_id, "Dùng: /cashback seed <template> <cc_id>")
+            await _zalo_send(chat_id, _tr("cashback.zalo_start_cashback.1"))
             return
         res = seed_from_template(account_id, template_name)
         if not res["ok"]:
-            err = res.get("error", f"{account_id} không phải thẻ tín dụng.")
-            await _zalo_send(chat_id, f"Lỗi: {err}")
+            err = res.get("error", _tr("cashback.zalo_start_cashback.2", account_id=account_id))
+            await _zalo_send(chat_id, _tr("cashback.zalo_start_cashback.3", err=err))
             return
         await _zalo_send(chat_id, f"Seeded {template_name} → {account_id}: "
                          f"{res['rules']} rule, {res['patterns']} pattern.\n\n"
@@ -1312,13 +1293,13 @@ async def zalo_start_cashback(chat_id: str, text: str, zalo_state_key: str):
         return
     if args and args[0] == "recompute" and len(args) >= 2:
         n = recompute_cycle(args[1], args[2] if len(args) > 2 else None)
-        await _zalo_send(chat_id, f"Recompute {args[1]}: {n} giao dịch.")
+        await _zalo_send(chat_id, _tr("cashback.zalo_start_cashback.4", v=args[1], n=n))
         return
     cards = list_cashback_cards()
     if not cards:
-        await _zalo_send(chat_id, "Chưa có thẻ tín dụng. Dùng /accounts để thêm thẻ credit.")
+        await _zalo_send(chat_id, _tr("cashback.zalo_start_cashback.5"))
         return
-    lines = ["Cashback — chọn thẻ (gõ số):"]
+    lines = [_tr("cashback.zalo_start_cashback.6")]
     for i, c in enumerate(cards, 1):
         lines.append(f"{i}. {c['name']}")
     sh.set_state(zalo_state_key, {"step": "zalo_cashback_pick", "cards": [c["id"] for c in cards]})
@@ -1332,7 +1313,7 @@ async def zalo_handle_pick(chat_id: str, text: str, state: dict, zalo_state_key:
     except ValueError:
         idx = -1
     if not (0 <= idx < len(cards)):  # reject 0/negative/out-of-range (no wrap)
-        await _zalo_send(chat_id, "Số không hợp lệ. /cashback để thử lại.")
+        await _zalo_send(chat_id, _tr("cashback.zalo_handle_pick.1"))
         return
     account_id = cards[idx]
     sh.set_state(zalo_state_key, {"step": "zalo_cashback_menu", "account_id": account_id})
@@ -1340,9 +1321,7 @@ async def zalo_handle_pick(chat_id: str, text: str, state: dict, zalo_state_key:
     await _zalo_send(
         chat_id,
         _plain(card_overview_text(account_id)) +
-        f"\n\nGõ: 1=Seed template · 2=Recompute kỳ này · 3=Xem cashback kỳ này · 4=Sửa/xoá rule"
-        f"\nTemplates: {tpl_names}"
-        "\n(Thêm rule mới, MCC, config: dùng /cashback trên Telegram.)"
+        _tr("cashback.zalo_handle_pick.2", tpl_names=tpl_names)
     )
 
 
@@ -1355,18 +1334,18 @@ async def zalo_handle_menu(chat_id: str, text: str, state: dict, zalo_state_key:
         await _zalo_send(chat_id, f"Seeded cake_freedom: {res['rules']} rule, {res['patterns']} pattern.")
     elif choice == "2":
         n = recompute_cycle(account_id)
-        await _zalo_send(chat_id, f"Recompute kỳ hiện tại: {n} giao dịch.")
+        await _zalo_send(chat_id, _tr("cashback.zalo_handle_menu.1", n=n))
     elif choice == "3":
         from handlers.report import render_cashback_tx_detail
         msg = render_cashback_tx_detail(account_id, current_cycle(account_id), "")
-        await _zalo_send(chat_id, _plain(msg) if msg else "Thẻ này chưa cấu hình cashback.")
+        await _zalo_send(chat_id, _plain(msg) if msg else _tr("cashback.zalo_handle_menu.2"))
         return  # keep the menu open so they can pick again
     elif choice == "4":
         rules = sh.get_cashback_rules(account_id)
         if not rules:
-            await _zalo_send(chat_id, "Chưa có rule nào. Dùng /cashback trên Telegram để thêm.")
+            await _zalo_send(chat_id, _tr("cashback.zalo_handle_menu.3"))
             return
-        lines = ["Chọn rule để sửa/xoá (gõ số):"]
+        lines = [_tr("cashback.zalo_handle_menu.4")]
         for i, r in enumerate(rules, 1):
             lines.append(f"{i}. {r['rule_name']} (MCC {r['match_value']})")
         sh.set_state(zalo_state_key, {"step": "zalo_cashback_rule_pick",
@@ -1375,7 +1354,7 @@ async def zalo_handle_menu(chat_id: str, text: str, state: dict, zalo_state_key:
         await _zalo_send(chat_id, "\n".join(lines))
         return
     else:
-        await _zalo_send(chat_id, "Gõ 1, 2, 3 hoặc 4, hoặc /cashback để thoát.")
+        await _zalo_send(chat_id, _tr("cashback.zalo_handle_menu.5"))
         return
     sh.set_state(zalo_state_key, {"step": None})
 
@@ -1387,13 +1366,13 @@ async def zalo_handle_rule_pick(chat_id: str, text: str, state: dict, zalo_state
     except ValueError:
         idx = -1
     if not (0 <= idx < len(rids)):
-        await _zalo_send(chat_id, "Số không hợp lệ. /cashback để thử lại.")
+        await _zalo_send(chat_id, _tr("cashback.zalo_handle_rule_pick.1"))
         return
     rid = rids[idx]
     sh.set_state(zalo_state_key, {"step": "zalo_cashback_rule_menu",
                                   "account_id": state.get("account_id"), "rule_id": rid})
     await _zalo_send(chat_id, _plain(rule_detail_text(rid)) +
-                     "\n\nGõ: 1=tên · 2=cap · 3=max tx/ngày · 4=rate · 5=xoá")
+                     _tr("cashback.zalo_handle_rule_pick.2"))
 
 
 async def zalo_handle_rule_menu(chat_id: str, text: str, state: dict, zalo_state_key: str):
@@ -1409,10 +1388,9 @@ async def zalo_handle_rule_menu(chat_id: str, text: str, state: dict, zalo_state
     elif choice == "5":
         r = _find_rule(rid)
         sh.set_state(zalo_state_key, {**state, "step": "zalo_cashback_rule_delconfirm"})
-        await _zalo_send(chat_id, f"Xoá rule {r['rule_name'] if r else rid}? "
-                         "Gõ 'xoa' để xác nhận, gì khác để huỷ.")
+        await _zalo_send(chat_id, _tr("cashback.zalo_handle_rule_menu.1", v=r['rule_name'] if r else rid))
     else:
-        await _zalo_send(chat_id, "Gõ 1–5, hoặc /cashback để thoát.")
+        await _zalo_send(chat_id, _tr("cashback.zalo_handle_rule_menu.2"))
 
 
 async def zalo_handle_rule_edit(chat_id: str, text: str, state: dict, zalo_state_key: str):
@@ -1423,16 +1401,16 @@ async def zalo_handle_rule_edit(chat_id: str, text: str, state: dict, zalo_state
         sh.set_state(zalo_state_key, {"step": "zalo_cashback_rule_menu",
                                       "account_id": state.get("account_id"), "rule_id": rid})
         await _zalo_send(chat_id, _plain(rule_detail_text(rid)) +
-                         "\n\nGõ: 1=tên · 2=cap · 3=max tx/ngày · 4=rate · 5=xoá")
+                         _tr("cashback.zalo_handle_rule_edit.1"))
 
 
 async def zalo_handle_rule_delconfirm(chat_id: str, text: str, state: dict, zalo_state_key: str):
     rid = state.get("rule_id")
-    if text.strip().lower() in ("xoa", "xóa", "y", "yes", "co", "có"):
+    if text.strip().lower() in ("xoa", "xóa", "delete", "del", "y", "yes", "co", "có"):
         delete_rule(rid)
-        await _zalo_send(chat_id, "Đã xoá rule.")
+        await _zalo_send(chat_id, _tr("cashback.zalo_handle_rule_delconfirm.1"))
     else:
-        await _zalo_send(chat_id, "Đã huỷ, không xoá.")
+        await _zalo_send(chat_id, _tr("cashback.zalo_handle_rule_delconfirm.2"))
     sh.set_state(zalo_state_key, {"step": None})
 
 

@@ -18,9 +18,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import sheets as sh
+from i18n.core import t
 
 TRANSFER_BUCKET_ID = "xfer"          # callback / numbered-list sentinel
-TRANSFER_BUTTON_TEXT = f"🔁 {sh.TRANSFER_LABEL}"
 
 
 @dataclass
@@ -131,30 +131,29 @@ def undo_transfer(row_num: int) -> list[int]:
 
 
 def outcome_text(o: TransferOutcome) -> str:
-    amount = sh.fmt_amount(o.amount, o.currency)
-    label = sh.TRANSFER_LABEL
-    if o.status == "paired":
-        return (f"🔁 *{label}*\n"
-                f"{amount}: {o.from_name} → {o.to_name}\n"
-                f"_Không tính vào thu nhập hay chi tiêu._")
-    if o.status == "ambiguous":
-        return (f"🔁 *{label}* — đã ghi -{amount}.\n"
-                f"_Có nhiều khoản tiền vào cùng số tiền, mình chưa tự ghép. "
-                f"Khoản tiền vào vẫn tính là thu nhập cho tới khi bạn sửa._")
-    return (f"🔁 *{label}* — đã ghi -{amount} từ {o.from_name}.\n"
-            f"_Chưa thấy khoản tiền vào tương ứng ở tài khoản khác. "
-            f"Khi nó về mình sẽ tự ghép._")
+    return t(
+        f"xfer.{o.status}" if o.status in ("paired", "ambiguous", "unpaired") else "xfer.unpaired",
+        label=t("xfer.label"),
+        amount=sh.fmt_amount(o.amount, o.currency),
+        from_name=o.from_name,
+        to_name=o.to_name,
+    )
 
 
 def incoming_paired_text(o: TransferOutcome) -> str:
-    return (f"🔁 *{sh.TRANSFER_LABEL}*\n"
-            f"+{sh.fmt_amount(o.amount, o.currency)}: {o.from_name} → {o.to_name}\n"
-            f"_Đã ghép với khoản chuyển ra, không tính là thu nhập._")
+    return t(
+        "xfer.incoming_paired",
+        label=t("xfer.label"),
+        amount=sh.fmt_amount(o.amount, o.currency),
+        from_name=o.from_name,
+        to_name=o.to_name,
+    )
 
 
 def invalid_text(o: TransferOutcome) -> str:
-    return {
-        "cancelled": "ℹ️ Giao dịch này đã huỷ — khôi phục bằng /cancel_tx trước.",
-        "already_internal": "ℹ️ Giao dịch này đã là chuyển khoản / trả thẻ.",
-        "not_outgoing": "ℹ️ Chỉ đánh dấu được khoản tiền ra là chuyển tiền giữa các tài khoản.",
-    }.get(o.reason, "⚠️ Không tìm thấy giao dịch này.")
+    key = {
+        "cancelled": "xfer.invalid.cancelled",
+        "already_internal": "xfer.invalid.already_internal",
+        "not_outgoing": "xfer.invalid.not_outgoing",
+    }.get(o.reason, "xfer.invalid.not_found")
+    return t(key)

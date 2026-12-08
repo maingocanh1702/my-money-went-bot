@@ -30,11 +30,11 @@ from config import SHEETS as S, TIMEZONE
 import sheets as sh
 import telegram_api as tg
 from i18n.core import t
+from i18n.core import t as _tr
 
 
 PERIOD_CODES = ("w", "m", "q", "y")
 LENS_CODES = ("a", "c")
-PERIOD_LABEL = {"w": "Tuần", "m": "Tháng", "q": "Quý", "y": "Năm"}
 TYPE_EMOJI = {"bank": "🏦", "debit": "💳", "credit": "🧾", "cash": "💵"}
 BUDGET_WARN_PCT = 0.80
 BUDGET_CRIT_PCT = 1.00
@@ -89,13 +89,13 @@ def _period_range(period_code: str, now: datetime) -> Tuple[datetime, datetime]:
 
 def _period_label(period_code: str, start: datetime, now: datetime) -> str:
     if period_code == "w":
-        return f"Tuần {start.strftime('%d/%m')} → {now.strftime('%d/%m/%Y')}"
+        return _tr("report.period_label.1", v=start.strftime('%d/%m'), v2=now.strftime('%d/%m/%Y'))
     if period_code == "q":
         q = (now.month - 1) // 3 + 1
-        return f"Quý {q}/{now.year}"
+        return _tr("report.period_label.2", q=q, year=now.year)
     if period_code == "y":
-        return f"Năm {now.year}"
-    return f"Tháng {now.strftime('%m/%Y')}"
+        return _tr("report.period_label.3", year=now.year)
+    return _tr("report.period_label.4", v=now.strftime('%m/%Y'))
 
 
 # ─── Aggregation ────────────────────────────────────────────────
@@ -232,7 +232,7 @@ def _scan_period(period_code: str) -> dict:
             name = acc["name"] if acc else f"`{acc_id}` (deleted)"
             acc_type = acc["type"] if acc else None
         else:
-            name = "Chưa gán account"
+            name = _tr("report.scan_period.1")
             acc_type = None
         by_account.append({
             "account_id": acc_id, "name": name, "type": acc_type,
@@ -316,7 +316,7 @@ def _budget_alerts(by_bucket: list) -> list:
 def _render_account_lens(data: dict) -> str:
     """Account-first view (default). Budget alerts at the end as safety net."""
     lines = [
-        f"📊 *Chi tiêu — {data['period_label']}*",
+        _tr("report.render_account_lens.1", v=data['period_label']),
         "",
     ]
     # Top summary (VND only — multi-currency aggregation isn't meaningful)
@@ -324,28 +324,25 @@ def _render_account_lens(data: dict) -> str:
         net = data["total_in"] - data["total_out"]
         net_sym = "+" if net >= 0 else "-"
         lines.append(
-            f"💰 Ra: *-{sh.fmt_amount(data['total_out'])}*"
-            f"  ·  Vào: +{sh.fmt_amount(data['total_in'])}"
-            f"  ·  Net: {net_sym}{sh.fmt_amount(abs(net))}"
+            _tr("report.render_account_lens.2", v=sh.fmt_amount(data['total_out']), v2=sh.fmt_amount(data['total_in']), net_sym=net_sym, v3=sh.fmt_amount(abs(net)))
         )
     lines.append(f"📈 {data['tx_count']} tx")
     if data.get("internal_flows"):
         excluded = sum(f["count"] for f in data["internal_flows"])
-        lines.append(f"_Đã tách {excluded} transfer/CC payment khỏi spending._")
+        lines.append(_tr("report.render_account_lens.3", excluded=excluded))
     lines.append("")
     lines.append("━━━ 🏦 THEO ACCOUNT ━━━")
     lines.append("")
 
     if not data["by_account"]:
-        lines.append("_Chưa có giao dịch nào trong kỳ này._")
+        lines.append(_tr("report.render_account_lens.4"))
     else:
         for g in data["by_account"]:
             emoji = TYPE_EMOJI.get(g["type"], "❓")
             lines.append(f"{emoji} *{g['name']}* ({g['currency']})")
             if g["in"] > 0:
                 lines.append(
-                    f"   Vào: +{sh.fmt_amount(g['in'], g['currency'])}"
-                    f" ({g['in_count']} tx)"
+                    _tr("report.render_account_lens.5", v=sh.fmt_amount(g['in'], g['currency']), v2=g['in_count'])
                 )
             if g["out"] > 0:
                 lines.append(
@@ -358,7 +355,7 @@ def _render_account_lens(data: dict) -> str:
         lines.append("━━━ 🔁 INTERNAL / PAYMENTS ━━━")
         lines.append("")
         for f in data["internal_flows"]:
-            label = sh.TRANSFER_LABEL if f["tx_type"] == "transfer" else "Trả CC"
+            label = t("xfer.label") if f["tx_type"] == "transfer" else t("report.cc_pay")
             lines.append(
                 f"{label}: {sh.fmt_amount(f['amount'], f['currency'])}"
                 f" ({f['count']} tx)"
@@ -370,7 +367,7 @@ def _render_account_lens(data: dict) -> str:
     if data["period_code"] == "m":
         alerts = _budget_alerts(data["by_bucket"])
         if alerts:
-            lines.append("━━━ ⚠️ CẢNH BÁO BUDGET ━━━")
+            lines.append(_tr("report.render_account_lens.6"))
             lines.append("")
             for b, sym, pct in alerts:
                 lines.append(
@@ -385,7 +382,7 @@ def _render_account_lens(data: dict) -> str:
 def _render_category_lens(data: dict) -> str:
     """Category-first view: budget bars, tracking buckets, daily insights."""
     lines = [
-        f"📊 *Chi tiêu — {data['period_label']}*  _(lens: category)_",
+        _tr("report.render_category_lens.1", v=data['period_label']),
         "",
     ]
     # Top summary
@@ -395,22 +392,21 @@ def _render_category_lens(data: dict) -> str:
             surplus = total_alloc - data["total_out"]
             surplus_pct = round(surplus / total_alloc * 100) if surplus > 0 else 0
             lines.append(
-                f"💰 Tổng ra: *{sh.fmt_amount(data['total_out'])}* /"
-                f" {sh.fmt_amount(total_alloc)} budget"
+                _tr("report.render_category_lens.2", v=sh.fmt_amount(data['total_out']), v2=sh.fmt_amount(total_alloc))
             )
             if surplus > 0:
                 lines.append(
-                    f"Còn dư: {sh.fmt_amount(surplus)} ({surplus_pct}% intact)"
+                    _tr("report.render_category_lens.3", v=sh.fmt_amount(surplus), surplus_pct=surplus_pct)
                 )
         else:
-            lines.append(f"💰 Tổng ra: *{sh.fmt_amount(data['total_out'])}*")
+            lines.append(_tr("report.render_category_lens.4", v=sh.fmt_amount(data['total_out'])))
     else:
-        lines.append(f"💰 Tổng ra: *{sh.fmt_amount(data['total_out'])}*")
+        lines.append(_tr("report.render_category_lens.5", v=sh.fmt_amount(data['total_out'])))
     lines.append(f"📈 {data['tx_count']} tx")
     lines.append("")
 
     if not data["by_bucket"]:
-        lines.append("_Chưa có chi tiêu theo category trong kỳ này._")
+        lines.append(_tr("report.render_category_lens.6"))
     else:
         budgeted = [b for b in data["by_bucket"] if b["allocated"] > 0]
         tracking = [
@@ -435,7 +431,7 @@ def _render_category_lens(data: dict) -> str:
             for b in tracking:
                 if data["total_out"] > 0:
                     pct_of_total = round(b["spent"] / data["total_out"] * 100)
-                    lines.append(f"{b['name']}  {sh.fmt_amount(b['spent'])} ({pct_of_total}% tổng chi)")
+                    lines.append(_tr("report.render_category_lens.7", v=b['name'], v2=sh.fmt_amount(b['spent']), pct_of_total=pct_of_total))
                 else:
                     lines.append(f"{b['name']}  {sh.fmt_amount(b['spent'])}")
             lines.append("")
@@ -444,10 +440,10 @@ def _render_category_lens(data: dict) -> str:
     insights = []
     if data["heaviest_day"]:
         day, amt = data["heaviest_day"]
-        insights.append(f"🔥 Ngày chi nhiều nhất: {day} — {sh.fmt_amount(amt)}")
+        insights.append(_tr("report.render_category_lens.8", day=day, v=sh.fmt_amount(amt)))
     if data["daily_totals"]:
         avg = sum(data["daily_totals"].values()) / len(data["daily_totals"])
-        insights.append(f"📈 Trung bình/ngày: {sh.fmt_amount(avg)}")
+        insights.append(_tr("report.render_category_lens.9", v=sh.fmt_amount(avg)))
     if insights:
         lines.extend(insights)
 
@@ -546,7 +542,7 @@ def render_cashback_tx_detail(account_id: str, cycle: str, mcc: str = "") -> str
     ledger = [l for l in sh.get_cashback_ledger(account_id, cycle) if l["status"] != "void"]
     rules = {r["match_value"]: r for r in sh.get_cashback_rules(account_id)}
 
-    out = [f"💳 {acc.get('name', account_id)} · kỳ {cycle.split('_')[-1]}"]
+    out = [_tr("report.render_cashback_tx_detail.1", v=acc.get('name', account_id), v2=cycle.split('_')[-1])]
 
     # 1. Per-category accrued vs per-cycle cap. A specific mcc (tx notice) → just
     #    that category; mcc="" (on-demand view) → every configured rule category.
@@ -572,28 +568,25 @@ def render_cashback_tx_detail(account_id: str, cycle: str, mcc: str = "") -> str
     eligible = sum(l["cashback_amount"] for l in ledger if l["status"] == "eligible")
     pending = sum(l["cashback_amount"] for l in ledger if l["status"] == "pending")
     total = eligible + pending
-    out.append(f"Σ hoàn kỳ này: {sh.fmt_amount(total)} · "
-               f"✅ đã kích hoạt {sh.fmt_amount(eligible)}")
+    out.append(_tr("report.render_cashback_tx_detail.2", v=sh.fmt_amount(total), v2=sh.fmt_amount(eligible)))
 
     # 3. Activation gate: cycle eligible-spend vs threshold + remaining reminder.
     gate = cfg.get("min_eligible_spend") or 0
     if gate > 0:
         spent = sh.eligible_spend_in_cycle(account_id, cycle)
         pct = min(100, round(spent / gate * 100))
-        out.append(f"Tổng chi tiêu hợp lệ: {sh.fmt_amount(spent)}/{sh.fmt_amount(gate)} "
-                   f"{sh.make_bar(pct, 8)} {pct}%")
+        out.append(_tr("report.render_cashback_tx_detail.3", v=sh.fmt_amount(spent), v2=sh.fmt_amount(gate), v3=sh.make_bar(pct, 8), pct=pct))
         if spent < gate:
-            out.append(f"⏳ Cần chi tiêu thêm {sh.fmt_amount(gate - spent)} "
-                       f"để đủ điều kiện hoàn tiền")
+            out.append(_tr("report.render_cashback_tx_detail.4", v=sh.fmt_amount(gate - spent)))
         else:
-            out.append("✅ Đã đủ điều kiện hoàn tiền kỳ này")
+            out.append(_tr("report.render_cashback_tx_detail.5"))
 
     return "\n".join(out)
 
 
 def _buttons(period_code: str, lens_code: str) -> list:
     def period_label(c: str) -> str:
-        name = PERIOD_LABEL[c]
+        name = t(f"report.period.{c}")
         return f"✅ {name}" if c == period_code else name
     def lens_label(c: str, lbl: str) -> str:
         return f"✅ {lbl}" if c == lens_code else lbl

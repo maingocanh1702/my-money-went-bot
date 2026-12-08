@@ -15,6 +15,7 @@ from config import SHEET_ID, CREDS_FILE, GOOGLE_CREDS_JSON, TIMEZONE, DAILY_BUCK
 from config import SHEETS as S
 from handlers.cashback_engine import compute_cashback
 from utils import resolve_separators
+from i18n.core import t as _tr
 
 SCOPES = [
     "https://www.googleapis.com/auth/spreadsheets",
@@ -2803,12 +2804,12 @@ def _cashback_summary(lines: list[dict], first: bool, blocked: bool, rule: dict 
         return ""
     name = (rule or {}).get("rule_name", "")
     if reason == "daily_limit":
-        return f"🛒 {name} đã hết lượt hoàn hôm nay → giao dịch này 0đ hoàn tiền."
+        return _tr("sheets.cashback_summary.1", name=name)
     if reason == "mcc_cap_full":
-        return f"{name} đã đạt cap kỳ này — giao dịch này 0đ hoàn tiền."
-    txt = f"+{fmt_amount(line['cashback_amount'])} hoàn tiền"
+        return _tr("sheets.cashback_summary.2", name=name)
+    txt = _tr("sheets.cashback_summary.3", v=fmt_amount(line['cashback_amount']))
     if first and name:
-        txt += f" — {name} đầu tiên hôm nay được hoàn."
+        txt += _tr("sheets.cashback_summary.4", name=name)
     return txt
 
 
@@ -3684,6 +3685,20 @@ def find_account_by_source_key(source_key: str) -> dict | None:
     return None
 
 
+def rename_account(account_id: str, new_name: str) -> str | None:
+    """Change an account's display name (Accounts col B). Returns the old name,
+    or None when the account does not exist. The id (slug), source keys and
+    every ledger/transaction reference are untouched; only what the user reads
+    changes. Refreshes the in-memory cache so the new name shows immediately."""
+    acc = find_account_by_id(account_id)
+    if acc is None:
+        return None
+    ws = _ensure_accounts_tab()
+    ws.update_cell(acc["row_num"], 2, new_name)
+    invalidate_accounts_cache()
+    return acc["name"]
+
+
 def add_account(
     *,
     account_id: str,
@@ -4086,7 +4101,6 @@ def append_transfer(
 # own single ledger leg on its own account.
 
 TRANSFER_PAIR_WINDOW_MIN = 30
-TRANSFER_LABEL = "Chuyển tiền giữa các tài khoản"
 
 
 def _pad(row: list, n: int = 22) -> list:

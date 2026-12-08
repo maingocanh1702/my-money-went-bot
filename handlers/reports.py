@@ -12,6 +12,7 @@ from config import CHAT_ID, TIMEZONE, DAILY_BUCKET_ID, ZALO_ENABLED, ZALO_CHAT_I
 import sheets as sh
 import telegram_api as tg
 import messenger
+from i18n.core import t as _tr
 
 
 async def send_daily_recap():
@@ -33,8 +34,7 @@ async def send_daily_recap():
 
     if day["spent"] == 0:
         msg = (
-            f"🌙 *Kết thúc ngày — {now.strftime('%d/%m')}*\n\n"
-            f"Hôm nay không tiêu đồng nào cho daily expenses. Sleep well. 💤"
+            _tr("reports.send_daily_recap.1", v=now.strftime('%d/%m'))
         )
         await tg.send_text(msg)
         await _zalo_recap(msg)
@@ -45,18 +45,12 @@ async def send_daily_recap():
     if day["spent"] > day["cap"]:
         overspent = day["spent"] - day["cap"]
         msg = (
-            f"🌙 *Kết thúc ngày — {now.strftime('%d/%m')}*\n\n"
-            f"Daily spending: *{sh.fmt_amount(day['spent'])}* ({pct}% of limit)\n"
-            f"Vượt *{sh.fmt_amount(overspent)}* so với cap ngày.\n\n"
-            f"Muốn note lại lý do? Reply để bot ghi nhận."
+            _tr("reports.send_daily_recap.2", v=now.strftime('%d/%m'), v2=sh.fmt_amount(day['spent']), pct=pct, v3=sh.fmt_amount(overspent))
         )
         await tg.send_text(msg)
         # Zalo gets recap WITH excuse prompt — same Y/text flow
         zalo_recap_msg = (
-            f"Kết thúc ngày — {now.strftime('%d/%m')}\n\n"
-            f"Daily spending: {sh.fmt_amount(day['spent'])} ({pct}% of limit)\n"
-            f"Vượt {sh.fmt_amount(overspent)} so với cap ngày.\n\n"
-            "Muốn note lại lý do? Reply để bot ghi nhận."
+            _tr("reports.send_daily_recap.3", v=now.strftime('%d/%m'), v2=sh.fmt_amount(day['spent']), pct=pct, v3=sh.fmt_amount(overspent))
         )
         await _zalo_recap(zalo_recap_msg)
         if ZALO_ENABLED and ZALO_CHAT_ID:
@@ -69,9 +63,7 @@ async def send_daily_recap():
     else:
         remaining = day["cap"] - day["spent"]
         msg = (
-            f"🌙 *Kết thúc ngày — {now.strftime('%d/%m')}*\n\n"
-            f"Daily spending: *{sh.fmt_amount(day['spent'])}* ({pct}% of limit)\n"
-            f"Còn dư *{sh.fmt_amount(remaining)}*. ✨"
+            _tr("reports.send_daily_recap.4", v=now.strftime('%d/%m'), v2=sh.fmt_amount(day['spent']), pct=pct, v3=sh.fmt_amount(remaining))
         )
         await tg.send_text(msg)
         await _zalo_recap(msg)
@@ -82,8 +74,7 @@ async def handle_daily_excuse(text: str, state: dict):
     overspent = state.get("overspent", 0)
     sh.clear_state(CHAT_ID)
     await tg.send_text(
-        f"Đã ghi nhận. Vượt *{sh.fmt_amount(overspent)}* hôm nay.\n"
-        f"Mai là một ngày mới."
+        _tr("reports.handle_daily_excuse.1", v=sh.fmt_amount(overspent))
     )
 
 
@@ -100,16 +91,15 @@ async def send_today_status():
     # not the day's grand total. Common confusion — surface the distinction
     # here so users don't think /today double-counts their other categories.
     scope_hint = (
-        "_(Bucket 'Daily Spending' = chi tiêu lặt vặt (café vặt, taxi nhỏ)._\n"
-        "_KHÔNG phải tổng chi tiêu ngày — xem /report để xem hết theo category.)_"
+        _tr("reports.send_today_status.1")
     )
 
     if not daily_bkt or not daily_bkt.get("daily_cap"):
         # Tracking mode không có cap — show tổng tiêu hôm nay
         day = sh.get_daily_status(now)
-        msg  = f"🍜 *Chi tiêu hôm nay — {now.strftime('%d/%m')}*\n\n"
-        msg += f"Đã tiêu: *{sh.fmt_amount(day['spent'])}*\n\n"
-        msg += "_Chưa set daily limit. Bật: /manage → 🛒 Daily Spending → ⏰ Daily cap._\n\n"
+        msg  = _tr("reports.send_today_status.2", v=now.strftime('%d/%m'))
+        msg += _tr("reports.send_today_status.3", v=sh.fmt_amount(day['spent']))
+        msg += _tr("reports.send_today_status.4")
         msg += scope_hint
         await tg.send_text(msg)
         return
@@ -117,19 +107,19 @@ async def send_today_status():
     day = sh.get_daily_status(now)
     pct = sh.calc_pct(day["spent"], day["cap"])
 
-    msg  = f"🍜 *Chi tiêu hôm nay — {now.strftime('%d/%m')}*\n\n"
+    msg  = _tr("reports.send_today_status.5", v=now.strftime('%d/%m'))
     msg += f"{sh.make_bar(pct)} {pct}%\n"
-    msg += f"Đã tiêu: *{sh.fmt_amount(day['spent'])}* / {sh.fmt_amount(day['cap'])}\n"
-    msg += f"Còn lại: *{sh.fmt_amount(day['remaining'])}*\n\n"
+    msg += _tr("reports.send_today_status.6", v=sh.fmt_amount(day['spent']), v2=sh.fmt_amount(day['cap']))
+    msg += _tr("reports.send_today_status.7", v=sh.fmt_amount(day['remaining']))
 
     if pct >= 100:
-        msg += "🔴 Vượt giới hạn ngày.\n\n"
+        msg += _tr("reports.send_today_status.8")
     elif pct >= 80:
-        msg += f"🟡 Còn *{sh.fmt_amount(day['remaining'])}* hôm nay.\n\n"
+        msg += _tr("reports.send_today_status.9", v=sh.fmt_amount(day['remaining']))
     elif day['spent'] == 0:
-        msg += "✨ Hôm nay chưa tiêu gì.\n\n"
+        msg += _tr("reports.send_today_status.10")
     else:
-        msg += f"💪 Còn *{sh.fmt_amount(day['remaining'])}* trong ngân sách hôm nay.\n\n"
+        msg += _tr("reports.send_today_status.11", v=sh.fmt_amount(day['remaining']))
 
     msg += scope_hint
 

@@ -186,6 +186,14 @@ Owner guides are in `docs/noti/` (Vietnamese). New settings: `NOTI_SECRET`,
 ## Unreleased
 
 ### Added
+- **Rename an account.** `/accounts rename <slug> <new name>` changes the display
+  name shown on notices and reports (the slug and its history stay the same).
+- **`/lang en` now covers (almost) everything.** About 570 user-facing texts that
+  were hard-coded in Vietnamese (daily transaction flow, category pickers, Zalo
+  flows, `/manage`, `/cashback`, `/report`, cancel/restore, transfer and account
+  texts) now come from the i18n tables with English translations. Sheet data
+  values, the `đ` currency suffix and input parsing words stay as they are. A new
+  test fails if an English string contains Vietnamese or a key is missing.
 - **Which account, on every transaction notice.** The income notice, the category
   picker (including its queued and parked variants) and the keyword auto-categorize
   notice now carry a "🏦 <account name>" line on Telegram and Zalo. An account the

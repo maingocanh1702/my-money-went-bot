@@ -10,6 +10,7 @@ import pytz
 
 from config import DAILY_BUCKET_ID, TIMEZONE
 import sheets as sh
+from i18n.core import t as _tr
 
 
 def render_zalo_logged_summary(
@@ -49,10 +50,10 @@ def render_zalo_logged_summary(
         msg = f"Logged: {parent_name}{sub_disp}\n+{sh.fmt_amount(amount, currency)}\n\n"
         if currency == "VND":
             income = sh.get_income_total(bucket_id, month_key)
-            msg += f"{parent_name}: tổng nhận tháng này {sh.fmt_amount(income)}"
+            msg += _tr("zalo_render.render_zalo_logged_summary.1", parent_name=parent_name, v=sh.fmt_amount(income))
         else:
-            msg += "Foreign currency — không tính vào tổng tháng."
-        return f"{msg}\nSai mục? gửi /recat {row_num}"
+            msg += _tr("zalo_render.render_zalo_logged_summary.2")
+        return _tr("zalo_render.render_zalo_logged_summary.3", msg=msg, row_num=row_num)
 
     _LARGE_TX = 100_000
 
@@ -61,7 +62,7 @@ def render_zalo_logged_summary(
 
     # Big-spend alert (budgeted non-daily only)
     if amount >= _LARGE_TX and not is_daily and bkt["allocated"] > 0:
-        msg = f"!! {sh.fmt_amount(amount)} cho {parent_name}? Bucket còn {sh.fmt_amount(bkt['remaining'])}.\n\n"
+        msg = _tr("zalo_render.render_zalo_logged_summary.4", v=sh.fmt_amount(amount), parent_name=parent_name, v2=sh.fmt_amount(bkt['remaining']))
     else:
         msg = ""
 
@@ -69,33 +70,33 @@ def render_zalo_logged_summary(
 
     if currency != "VND":
         cur_total = bkt.get("foreign", {}).get(currency, 0.0)
-        msg += f"{parent_name} ({currency}): tổng tháng này {sh.fmt_amount(cur_total, currency)}"
+        msg += _tr("zalo_render.render_zalo_logged_summary.5", parent_name=parent_name, currency=currency, v=sh.fmt_amount(cur_total, currency))
     elif is_daily:
         day = sh.get_daily_status(tx_dt)
         pct = sh.calc_pct(day["spent"], day["cap"])
         msg += f"{sh.make_bar(pct)} {pct}%\n"
-        msg += f"Hôm nay: {sh.fmt_amount(day['spent'])} / {sh.fmt_amount(day['cap'])}\n"
+        msg += _tr("zalo_render.render_zalo_logged_summary.6", v=sh.fmt_amount(day['spent']), v2=sh.fmt_amount(day['cap']))
         if bkt["allocated"] > 0:
-            msg += f"Monthly bucket còn: {sh.fmt_amount(bkt['remaining'])}\n\n"
+            msg += _tr("zalo_render.render_zalo_logged_summary.7", v=sh.fmt_amount(bkt['remaining']))
         else:
-            msg += f"Tháng này: {sh.fmt_amount(bkt['spent'])}\n\n"
+            msg += _tr("zalo_render.render_zalo_logged_summary.8", v=sh.fmt_amount(bkt['spent']))
         if pct >= 100:
-            msg += "Vượt daily limit hôm nay."
+            msg += _tr("zalo_render.render_zalo_logged_summary.9")
         elif pct >= 80:
-            msg += f"Còn {sh.fmt_amount(day['cap'] - day['spent'])} trong ngân sách hôm nay."
+            msg += _tr("zalo_render.render_zalo_logged_summary.10", v=sh.fmt_amount(day['cap'] - day['spent']))
         else:
-            msg += f"Còn {sh.fmt_amount(day['cap'] - day['spent'])} hôm nay."
+            msg += _tr("zalo_render.render_zalo_logged_summary.11", v=sh.fmt_amount(day['cap'] - day['spent']))
     elif bkt["allocated"] > 0:
         pct = sh.calc_pct(bkt["spent"], bkt["allocated"])
         msg += f"{sh.make_bar(pct)} {pct}%\n"
         msg += f"{parent_name}: {sh.fmt_amount(bkt['spent'])} / {sh.fmt_amount(bkt['allocated'])}\n"
-        msg += f"Còn lại: {sh.fmt_amount(bkt['remaining'])}"
+        msg += _tr("zalo_render.render_zalo_logged_summary.12", v=sh.fmt_amount(bkt['remaining']))
         if bkt["remaining"] <= 0:
-            msg += "\nBucket này đã hết."
+            msg += _tr("zalo_render.render_zalo_logged_summary.13")
         elif pct >= 80:
-            msg += "\nSắp cạn — cẩn thận!"
+            msg += _tr("zalo_render.render_zalo_logged_summary.14")
     else:
-        msg += f"{parent_name}: tổng tháng này {sh.fmt_amount(bkt['spent'])}"
+        msg += _tr("zalo_render.render_zalo_logged_summary.15", parent_name=parent_name, v=sh.fmt_amount(bkt['spent']))
 
     # ── Cashback line (mirrors Telegram's _get_cashback_line) ──
     if tx_direction == "out":
@@ -109,4 +110,4 @@ def render_zalo_logged_summary(
         except Exception as e:
             print(f"[zalo] cashback line render error row={row_num}: {e}")
 
-    return f"{msg}\nSai mục? gửi /recat {row_num}"
+    return _tr("zalo_render.render_zalo_logged_summary.16", msg=msg, row_num=row_num)
