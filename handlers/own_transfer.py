@@ -19,6 +19,7 @@ from dataclasses import dataclass
 
 import sheets as sh
 from i18n.core import t
+from utils import md_safe
 
 TRANSFER_BUCKET_ID = "xfer"          # callback / numbered-list sentinel
 
@@ -33,6 +34,7 @@ class TransferOutcome:
     from_name: str = ""
     to_name: str = ""
     reason: str = ""
+    out_row: int | None = None       # the outgoing leg (what Undo points at)
 
 
 def _account_name(account_id: str) -> str:
@@ -114,6 +116,68 @@ def pair_incoming_if_flagged(row_num: int) -> TransferOutcome | None:
         return None
 
 
+def auto_pair(row_num: int) -> TransferOutcome | None:
+    """A row just arrived (either direction): is it unambiguously the other half
+    of a move between the user's own accounts?
+
+    Nobody pressed the button, so this is deliberately strict. It pairs only
+    when ALL of these hold:
+      - the other side has the same amount and currency, sits on a DIFFERENT
+        account the bot tracks, and is within TRANSFER_AUTO_WINDOW_MIN minutes;
+      - the other side is still unlinked, not cancelled and, if it is an
+        outgoing row, still UNCONFIRMED (nobody categorized it, no keyword rule
+        did) — a row the user already filed is never relabelled;
+      - exactly ONE row qualifies from this row's point of view AND this row is
+        the only one that qualifies from the partner's point of view. Two
+        same-amount candidates anywhere means "ambiguous": stay plain income and
+        plain spending, and the usual button remains available.
+    The caller shows an Undo button, because a wrong pairing hides real spending
+    or income. Never raises: a failure here must not break the webhook path.
+
+    The row is brand new, so it is not read separately: `find_transfer_counterparts`
+    already refuses a cancelled or already-linked row, and the common case (no
+    candidate) costs a single Sheets read. Webhooks share a small Sheets quota.
+    """
+    try:
+        if len(sh.get_active_accounts()) < 2:
+            return None                   # nothing to pair with; costs no Sheets read
+        win = sh.TRANSFER_AUTO_WINDOW_MIN
+        cands = sh.find_transfer_counterparts(row_num, auto_window_minutes=win)
+        if len(cands) != 1:
+            return None
+        partner = cands[0]
+        if sh.find_transfer_counterparts(partner, auto_window_minutes=win) != [row_num]:
+            return None
+
+        row = sh._pad(sh.get_transaction_row(row_num) or [])
+        if (row[17] or "").strip().lower() in ("transfer", "cc_payment") or row[18].strip():
+            return None
+        if row[6] == "Tiền ra" and sh.is_confirmed(row):
+            return None
+
+        out_row, in_row = (row_num, partner) if row[6] == "Tiền ra" else (partner, row_num)
+        # Cashback was computed when the outgoing row was recorded; a transfer
+        # is not a purchase (same as the manual path).
+        try:
+            sh.void_cashback_for_tx(out_row)
+        except Exception as e:
+            print(f"[own_transfer] cashback void failed row={out_row}: {e}")
+        sh.mark_transfer_leg(out_row, linked_row=in_row)
+        sh.mark_transfer_leg(in_row, linked_row=out_row)
+        sh.link_transfer_rows(out_row, in_row)
+
+        out_facts = _facts(sh.get_transaction_row(out_row))
+        in_facts = _facts(sh.get_transaction_row(in_row))
+        return TransferOutcome(
+            "paired", row_num, partner_row=partner, amount=out_facts[0],
+            currency=out_facts[1], from_name=_account_name(out_facts[2]),
+            to_name=_account_name(in_facts[2]), out_row=out_row,
+        )
+    except Exception as e:
+        print(f"[own_transfer] auto pair failed row={row_num}: {e}")
+        return None
+
+
 def undo_transfer(row_num: int) -> list[int]:
     """Undo a transfer (and its partner, if linked). Returns the rows restored.
 
@@ -135,9 +199,24 @@ def outcome_text(o: TransferOutcome) -> str:
         f"xfer.{o.status}" if o.status in ("paired", "ambiguous", "unpaired") else "xfer.unpaired",
         label=t("xfer.label"),
         amount=sh.fmt_amount(o.amount, o.currency),
-        from_name=o.from_name,
-        to_name=o.to_name,
+        from_name=md_safe(o.from_name),
+        to_name=md_safe(o.to_name),
     )
+
+
+def auto_paired_text(o: TransferOutcome) -> str:
+    return t(
+        "xfer.auto_paired",
+        label=t("xfer.label"),
+        amount=sh.fmt_amount(o.amount, o.currency),
+        from_name=md_safe(o.from_name),
+        to_name=md_safe(o.to_name),
+    )
+
+
+def undo_keyboard(o: TransferOutcome) -> list:
+    """Inline keyboard with the Undo button, pointing at the outgoing leg."""
+    return [[{"text": t("xfer.btn_undo"), "callback_data": f"xu_{o.out_row or o.row_num}"}]]
 
 
 def incoming_paired_text(o: TransferOutcome) -> str:
@@ -145,8 +224,8 @@ def incoming_paired_text(o: TransferOutcome) -> str:
         "xfer.incoming_paired",
         label=t("xfer.label"),
         amount=sh.fmt_amount(o.amount, o.currency),
-        from_name=o.from_name,
-        to_name=o.to_name,
+        from_name=md_safe(o.from_name),
+        to_name=md_safe(o.to_name),
     )
 
 

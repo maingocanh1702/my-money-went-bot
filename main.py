@@ -26,6 +26,7 @@ import sheets as sh
 import telegram_api as tg
 from handlers.sepay        import handle_sepay_webhook, handle_trusted_email_transaction, has_valid_sepay_secret
 from handlers.email_parser import is_transaction_shaped_bank_email, parse_email
+from handlers import email_unparsed
 from handlers.transaction import handle_parent_selected, handle_sub_selected, handle_freetext_sub, handle_recategorize, handle_inline_new_cat_name, handle_learn_rule, handle_transfer_undo
 import handlers.cancel_tx as ctx
 from handlers.allocation  import (
@@ -193,6 +194,20 @@ async def _process_email(payload: dict):
                 payload.get("from", ""), payload.get("subject", ""), payload.get("body", "")
             ):
                 print("[email] ignored: non-transaction or unsupported sender")
+                return True
+            # Retry a few times (a parser fix may land), then park it: the sender
+            # retries every minute otherwise, for a week (handlers/email_unparsed.py).
+            fp = email_unparsed.fingerprint(
+                payload.get("from", ""), payload.get("subject", ""),
+                payload.get("body", ""), payload.get("date", ""),
+            )
+            if email_unparsed.should_give_up(fp):
+                try:
+                    row = await email_unparsed.quarantine(payload, fp)
+                except Exception as e:
+                    print(f"[email] could not quarantine unreadable email: {type(e).__name__}")
+                    return False
+                print(f"[email] unknown format after repeated retries — saved to Email Unparsed row={row}")
                 return True
             print("[email] retrying — transaction-shaped email had an unknown format")
             return False

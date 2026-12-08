@@ -212,3 +212,4 @@ class SHEETS:
     PROCESSED_REFS   = "Processed Refs"
     EXCLUDED_EVENTS  = "Excluded Events"
     NOTI_INBOX       = "Noti Inbox"
+    EMAIL_UNPARSED   = "Email Unparsed"

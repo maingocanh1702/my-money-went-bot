@@ -535,13 +535,16 @@ async def _handle_transaction(payload: dict, *, trusted_email: bool,
         )
 
         # If the user already flagged the matching outgoing leg as a move between
-        # their own accounts, pair this incoming leg with it (never the reverse
-        # guess: an unflagged outgoing row never turns an income into a transfer).
+        # their own accounts, pair this incoming leg with it. Failing that, the strict
+        # auto-detection (own_transfer.auto_pair) may pair it with a still-uncategorized
+        # outgoing row; it asks for an Undo button because a wrong guess hides income.
         try:
             from handlers import own_transfer as ot
             paired = ot.pair_incoming_if_flagged(row_num)
             if paired:
                 await tg.send_text(ot.incoming_paired_text(paired))
+            else:
+                await _notify_auto_transfer(ot.auto_pair(row_num))
         except Exception as e:
             print(f"[own_transfer] incoming pairing error row={row_num}: {e}")
 
@@ -572,6 +575,23 @@ async def _handle_transaction(payload: dict, *, trusted_email: bool,
         ledger_tx_type="expense",
         account_source_key=resolved.source_key or "",
     )
+
+    # ── Own-account transfer, detected automatically ──────────
+    # The incoming half may already be here (it arrived first). Done BEFORE
+    # cashback and the category picker: a transfer is neither a purchase nor
+    # something to categorize. Strict rules live in own_transfer.auto_pair.
+    try:
+        from handlers import own_transfer as ot
+        auto = ot.auto_pair(row_num)
+    except Exception as e:
+        print(f"[own_transfer] outgoing auto pairing error row={row_num}: {e}")
+        auto = None
+    if auto:
+        await _notify_auto_transfer(auto)
+        if resolved.status == "new_identifier":
+            await prompt_new_account(resolved.source_key, resolved.identifier, row_num)
+            await prompt_zalo_new_account(resolved.source_key, resolved.identifier, row_num)
+        return TxOutcome("recorded")
 
     # ── Cashback (credit cards only) ──────────────────────────
     # Computed here — right after the outgoing append + account resolve, BEFORE
@@ -687,7 +707,7 @@ async def _handle_transaction(payload: dict, *, trusted_email: bool,
             _tr("sepay.handle_transaction.11", v=sh.fmt_amount(amount, currency), v2=_account_line_tg(resolved_account_id), v3=md_safe(description), hint=hint)
         )
     else:
-        sh.set_state(CHAT_ID, {
+        picker_state = {
             "step": "await_parent",
             "row_num": row_num,
             "amount": amount,
@@ -696,12 +716,21 @@ async def _handle_transaction(payload: dict, *, trusted_email: bool,
             "tx_direction": "out",
             "tx_date": tx_date.isoformat() if hasattr(tx_date, "isoformat") else str(tx_date),
             "pending_tx_queue": existing_state.get("pending_tx_queue") or [],
-        })
-
-        await tg.send_with_buttons(
+        }
+        sent = await tg.send_with_buttons(
             _tr("sepay.handle_transaction.12", v=sh.fmt_amount(amount, currency), v2=_account_line_tg(resolved_account_id), v3=md_safe(description)),
             buttons,
         )
+        # Kept so the picker can be retired if this turns out to be the first half
+        # of a transfer between the user's own accounts (_retire_stale_picker).
+        # Written in the same single state write as before: no extra Sheets call.
+        try:
+            picker_id = sent["result"]["message_id"]
+            if isinstance(picker_id, int):
+                picker_state["picker_msg_id"] = picker_id
+        except Exception:
+            pass
+        sh.set_state(CHAT_ID, picker_state)
 
     # Parallel Zalo: send numbered category picker + set state for reply
     if ZALO_ENABLED and ZALO_CHAT_ID:
@@ -918,6 +947,69 @@ async def _ask_cashback_learn(account_id: str, row_num: int):
     except Exception as e:
         print(f"[cashback] ask_learn error row={row_num}: {e}")
 
+
+
+async def _notify_auto_transfer(outcome) -> None:
+    """Tell the user a transfer between their own accounts was detected.
+
+    Telegram gets an Undo button (it points at the outgoing leg); Zalo gets the
+    plain text. A failed send never breaks the webhook.
+    """
+    if not outcome:
+        return
+    from handlers import own_transfer as ot
+    # The incoming half just arrived and found its outgoing half: that half may
+    # still be showing a category picker, which is now pointless.
+    if outcome.out_row and outcome.out_row != outcome.row_num:
+        await _retire_stale_picker(outcome)
+    try:
+        await tg.send_with_buttons(ot.auto_paired_text(outcome), ot.undo_keyboard(outcome))
+    except Exception as e:
+        print(f"[own_transfer] auto-pair telegram notice error: {e}")
+    if ZALO_ENABLED and ZALO_CHAT_ID:
+        try:
+            await messenger.send_text(
+                ot.auto_paired_text(outcome), channel="zalo", recipient_id=ZALO_CHAT_ID,
+            )
+        except Exception as e:
+            print(f"[zalo] auto-pair notice error: {e}")
+
+
+async def _retire_stale_picker(outcome) -> None:
+    """The outgoing leg was paired AFTER its category picker went out: take it down.
+
+    The outgoing half of a transfer always arrives first in some orders, and the
+    bot cannot know a matching incoming half is coming, so it asks "which
+    category?". Once the other half arrives and the pair is made, that question
+    is moot: no category is needed, and tapping the old buttons would relabel a
+    transfer as spending. So the picker is edited into a one-line note with no
+    buttons and its flow state is cleared (queued transactions are kept).
+    Best-effort: any failure only leaves the old picker where it was.
+    """
+    from i18n.core import t
+    out_row = outcome.out_row
+    try:
+        state = sh.get_state(CHAT_ID) or {}
+        queue = state.get("pending_tx_queue") or []
+        kept = [q for q in queue if not (isinstance(q, dict) and q.get("row_num") == out_row)]
+        if state.get("step") == "await_parent" and state.get("row_num") == out_row:
+            picker_id = state.get("picker_msg_id")
+            sh.clear_state(CHAT_ID)
+            if kept:
+                sh.set_state(CHAT_ID, {**(sh.get_state(CHAT_ID) or {}), "pending_tx_queue": kept})
+            if isinstance(picker_id, int):
+                await tg.edit_message(
+                    picker_id,
+                    t("xfer.picker_retired", label=t("xfer.label"),
+                      amount=sh.fmt_amount(outcome.amount, outcome.currency)),
+                    inline_keyboard=[],
+                )
+            if kept:
+                await tg.send_text(t("xfer.pending_left", count=len(kept)))
+        elif len(kept) != len(queue):
+            sh.set_state(CHAT_ID, {**state, "pending_tx_queue": kept})
+    except Exception as e:
+        print(f"[own_transfer] could not retire picker row={out_row}: {e}")
 
 
 def _account_name(account_id: str) -> str:

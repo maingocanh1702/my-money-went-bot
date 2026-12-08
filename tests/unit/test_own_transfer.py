@@ -129,3 +129,121 @@ def test_picker_button_only_when_requested():
     ids = [m["id"] for m in messenger.buttons_to_bucket_map(
         tg.build_bucket_buttons([{"id": "food", "name": "Food"}], "p_5", include_transfer=True))]
     assert "xfer" in ids
+
+
+# ─── Automatic detection (nobody pressed the button) ────────────────────────
+
+def _prep_out(ws, n, when, amount, account, **kw):
+    row = _add(ws, n, when, "Tiền ra", amount, account, kw.get("ltype", "expense"))
+    return row
+
+
+def test_auto_in_then_out_pairs_without_a_button(world):
+    ws = sh._sheet(S.TRANSACTIONS)
+    now = datetime.now(TZ)
+    inc = _add(ws, 1, now, "Tiền vào", 2_000, "bank_b", "income")
+    out = _prep_out(ws, 2, now + timedelta(minutes=1), 2_000, "bank_a")
+    o = ot.auto_pair(out)
+    assert o and o.status == "paired" and o.out_row == out and o.partner_row == inc
+    rows = ws.get_all_values()
+    assert rows[out - 1][17] == "transfer" and rows[inc - 1][17] == "transfer"
+    assert rows[out - 1][18] == str(inc) and rows[inc - 1][18] == str(out)
+    assert o.from_name == "BANK_A" and o.to_name == "BANK_B"
+
+
+def test_auto_out_then_in_pairs_a_still_uncategorized_outgoing(world):
+    ws = sh._sheet(S.TRANSACTIONS)
+    now = datetime.now(TZ)
+    out = _prep_out(ws, 1, now, 2_000, "bank_a")
+    inc = _add(ws, 2, now + timedelta(minutes=2), "Tiền vào", 2_000, "bank_b", "income")
+    o = ot.auto_pair(inc)
+    assert o and o.status == "paired" and o.out_row == out
+    assert ws.get_all_values()[out - 1][17] == "transfer"
+
+
+def test_auto_never_relabels_an_outgoing_the_user_already_categorized(world):
+    ws = sh._sheet(S.TRANSACTIONS)
+    now = datetime.now(TZ)
+    out = _prep_out(ws, 1, now, 2_000, "bank_a")
+    ws.update_cell(out, 14, "TRUE")                      # confirmed (categorized)
+    inc = _add(ws, 2, now + timedelta(minutes=1), "Tiền vào", 2_000, "bank_b", "income")
+    assert ot.auto_pair(inc) is None
+    assert ws.get_all_values()[inc - 1][17] == "income"
+
+
+def test_auto_ignores_the_same_account_and_other_amounts(world):
+    ws = sh._sheet(S.TRANSACTIONS)
+    now = datetime.now(TZ)
+    _prep_out(ws, 1, now, 2_000, "bank_a")
+    same = _add(ws, 2, now, "Tiền vào", 2_000, "bank_a", "income")
+    other = _add(ws, 3, now, "Tiền vào", 2_001, "bank_b", "income")
+    assert ot.auto_pair(same) is None
+    assert ot.auto_pair(other) is None
+
+
+def test_auto_respects_the_short_window(world):
+    ws = sh._sheet(S.TRANSACTIONS)
+    now = datetime.now(TZ)
+    _prep_out(ws, 1, now, 2_000, "bank_a")
+    late = _add(ws, 2, now + timedelta(minutes=sh.TRANSFER_AUTO_WINDOW_MIN + 5),
+                "Tiền vào", 2_000, "bank_b", "income")
+    assert ot.auto_pair(late) is None
+
+
+def test_auto_two_candidates_means_ambiguous_so_nothing_is_paired(world):
+    ws = sh._sheet(S.TRANSACTIONS)
+    now = datetime.now(TZ)
+    _prep_out(ws, 1, now, 2_000, "bank_a")
+    _prep_out(ws, 2, now, 2_000, "bank_c")
+    inc = _add(ws, 3, now + timedelta(minutes=1), "Tiền vào", 2_000, "bank_b", "income")
+    assert ot.auto_pair(inc) is None
+
+
+def test_auto_partner_with_two_matching_incomings_is_not_paired(world):
+    """One outgoing, two same-amount incomings: from the outgoing's side that is
+    ambiguous, so the later incoming does not claim it either."""
+    ws = sh._sheet(S.TRANSACTIONS)
+    now = datetime.now(TZ)
+    out = _prep_out(ws, 1, now, 2_000, "bank_a")
+    _add(ws, 2, now, "Tiền vào", 2_000, "bank_b", "income")
+    inc2 = _add(ws, 3, now + timedelta(minutes=1), "Tiền vào", 2_000, "bank_c", "income")
+    assert ot.auto_pair(inc2) is None
+    assert ws.get_all_values()[out - 1][17] == "expense"
+
+
+def test_auto_skips_card_payments_and_rows_already_linked(world):
+    ws = sh._sheet(S.TRANSACTIONS)
+    now = datetime.now(TZ)
+    _prep_out(ws, 1, now, 2_000, "bank_a", ltype="cc_payment")
+    inc = _add(ws, 2, now, "Tiền vào", 2_000, "bank_b", "income")
+    assert ot.auto_pair(inc) is None
+
+
+def test_auto_single_account_costs_no_sheet_read(world, monkeypatch):
+    for aid in ("bank_b", "bank_c"):
+        sh.deactivate_account(aid) if hasattr(sh, "deactivate_account") else None
+    monkeypatch.setattr(sh, "get_active_accounts", lambda *a, **k: [{"id": "bank_a"}])
+    monkeypatch.setattr(sh, "find_transfer_counterparts",
+                        lambda *a, **k: (_ for _ in ()).throw(AssertionError("read")))
+    assert ot.auto_pair(5) is None
+
+
+def test_undo_after_auto_pair_restores_both_legs(world):
+    ws = sh._sheet(S.TRANSACTIONS)
+    now = datetime.now(TZ)
+    inc = _add(ws, 1, now, "Tiền vào", 2_000, "bank_b", "income")
+    out = _prep_out(ws, 2, now, 2_000, "bank_a")
+    o = ot.auto_pair(out)
+    assert o
+    restored = ot.undo_transfer(o.out_row)
+    assert set(restored) == {out, inc}
+    rows = ws.get_all_values()
+    assert rows[inc - 1][17] != "transfer" and rows[out - 1][18] == ""
+
+
+def test_texts_are_markdown_safe_for_names_with_stars_and_underscores(world):
+    o = ot.TransferOutcome("paired", 2, partner_row=1, amount=2000, currency="VND",
+                           from_name="techcombank_****6789", to_name="TPB 2601", out_row=2)
+    for text in (ot.auto_paired_text(o), ot.outcome_text(o), ot.incoming_paired_text(o)):
+        assert "****" not in text and "_*" not in text
+        assert text.count("*") % 2 == 0 and text.count("_") % 2 == 0

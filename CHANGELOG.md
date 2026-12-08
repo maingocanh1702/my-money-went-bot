@@ -186,6 +186,19 @@ Owner guides are in `docs/noti/` (Vietnamese). New settings: `NOTI_SECRET`,
 ## Unreleased
 
 ### Added
+- **Moves between your own accounts are detected automatically.** When money
+  leaves one tracked account and the same amount arrives on another within 10
+  minutes (either order), the bot pairs the two, keeps them out of income and
+  spending and shows an Undo button. It only pairs when exactly one candidate
+  fits on both sides and never relabels a transaction you already categorized.
+  If the outgoing half asked for a category first, that picker is turned into a
+  one-line note once the pair forms.
+- **Unreadable bank emails stop being retried forever.** An email that looks like
+  a transaction but matches no parser used to be answered 503, so the sender
+  retried it every minute for days. It is now retried a few times (5 attempts or
+  30 minutes), then saved (long digit runs cut to the last 4) to a new
+  `Email Unparsed` tab, the owner gets one alert per bank per hour, and the
+  email is acknowledged. If the save fails it keeps being retried.
 - **Rename an account.** `/accounts rename <slug> <new name>` changes the display
   name shown on notices and reports (the slug and its history stay the same).
 - **`/lang en` now covers (almost) everything.** About 570 user-facing texts that
@@ -216,6 +229,9 @@ Owner guides are in `docs/noti/` (Vietnamese). New settings: `NOTI_SECRET`,
   entry below about the MCC commands says this had already happened once.
 
 ### Fixed
+- `/lang en` no longer falls back to Vietnamese after a restart or deploy. The
+  language lives in the same Bot State row as the flow state, and many flows
+  rewrote that row without it; `set_state` now carries it over.
 - The interactive API docs were public. `/docs` and `/openapi.json` enumerated
   every webhook and trigger route on a live financial bot, and spelled out that
   `/trigger/*` authenticated by query parameter — the hint you need before going
