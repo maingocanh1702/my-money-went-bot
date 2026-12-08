@@ -88,7 +88,7 @@ async def test_made_up_labels_share_one_slot_and_cannot_silence_a_real_bank(chan
     """The label is client-chosen: a leaked token rotating it gets one "?" alert an hour, and a real bank still gets
     its own."""
     sent = [await noti_alerts.alert_parse_failed(label, n) for n, label in enumerate(
-        ["bank0", "vietcombank", "tcb2", "TK 19031234561111", "acb", "mb", "vib", "ocb", "shb", "x"])]
+        ["bank0", "vietcombank", "tcb2", "TK 19031234561111", "acb", "mb", "vib", "sacombank", "shb", "x"])]
     assert sent == [True] + [False] * 9
     assert channels.telegram == [t("noti.alert.parse_failed", bank="?", row=0)]
 

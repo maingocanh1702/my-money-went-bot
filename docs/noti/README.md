@@ -52,6 +52,31 @@ Noti không có giờ giao dịch trong chữ, nên giờ giao dịch lấy từ
 nên bot không bao giờ tìm số tài khoản, số dư hay số tiền trong đó. Tài khoản được nhận ra bằng **4 số cuối** của
 số trong noti (tài khoản đã gắn qua email vẫn khớp, không phải gắn lại).
 
+### OCB (`ocb`) và TPBank (`tpb`) được đọc như thế nào
+
+Đặt `bank_hint` = `ocb` hoặc `tpb` trong Shortcut / macro của app ngân hàng tương ứng. **Mỗi tài khoản chỉ nên
+có một thiết bị gửi noti** (hai điện thoại cùng gửi sẽ cho hai dòng `Noti Inbox`; cả hai cùng khoá nên bị loại trùng,
+nhưng đừng dựa vào đó).
+
+Cả hai đọc **theo dòng cố định**, không tìm kiếm trong nội dung chuyển khoản (do người gửi tự viết). Khác khuôn thì
+`parse_failed`, không đoán. Giờ giao dịch lấy từ chữ ngân hàng in, không phụ thuộc đồng hồ điện thoại.
+
+| | OCB | TPBank |
+| --- | --- | --- |
+| Dòng 1 | `D/M H:MM` (không có năm: năm lấy từ giờ nhận, qua năm mới tự lùi) | `(TPBank): DD/MM/YY;HH:MM` |
+| Tài khoản | `Tài khoản: <số>` | `TK: xxxx…<số>` |
+| Số tiền | `Số tiền: +2,000 VND` (dấu `+`/`-` quyết định chiều) | `PS:+2.000VND` |
+| Số dư | `Số dư: …` | `SD:` và `SD KHA DUNG:` |
+| Nội dung | `Nội dung: …` (có thể nhiều dòng) | `ND: …` (có thể nhiều dòng) |
+| Mã giao dịch | không có: khoá lấy từ tài khoản + chiều + số tiền + số dư + giờ + nội dung | `SO GD:` ở **dòng cuối**, cộng thêm tài khoản, chiều, số tiền và giờ vào khoá |
+
+- Mẫu thật mới có **tiền vào**; dạng tiền ra (dấu `-`) được giả định giống hệt. Giao dịch tiền ra đầu tiên của mỗi
+  ngân hàng nên được xem lại trong sổ.
+- Lần đầu mỗi tài khoản gửi noti, bot hỏi gắn tài khoản như thường lệ (`noti_ocb:****<4 số cuối>`,
+  `noti_tpb:****<4 số cuối>`). Tài khoản TPBank đã nhận qua SePay dùng khoá `sepay:<số đầy đủ>` nên cần gắn một lần.
+- TPBank vừa có SePay vừa có noti: hai nguồn của cùng một giao dịch được loại trùng như TCB (cùng số tiền, chiều,
+  trong ±180 giây).
+
 Noti Cake chưa có parser: noti Cake có số tiền sẽ thành `parse_failed` (và bạn nhận cảnh báo), nên **đừng bật
 Shortcut / macro cho Cake** cho tới khi có mẫu. Cake vẫn đi qua email.
 
@@ -185,7 +210,7 @@ loại bị giới hạn để một macro lặp không làm ngập chat của b
 | OTP trông như giao dịch | Noti bị bỏ vì có chữ OTP nhưng cũng có số tiền (ví dụ người chuyển tiền ghi "OTP" vào nội dung chuyển khoản). Tin có tên ngân hàng và giờ: hãy mở app ngân hàng kiểm tra | Tối đa 1 tin mỗi ngân hàng mỗi giờ |
 | `Noti Inbox` bị cắt bớt | Tab vượt `NOTI_INBOX_MAX_ROWS` nên các dòng cũ nhất bị xoá. Tin có số dòng đã xoá | Tối đa 1 tin mỗi ngày |
 
-Tên ngân hàng trong tin chỉ hiện khi là ngân hàng bot biết (`tcb`, `cake`); nhãn khác hiện `?`, vì nhãn do thiết bị tự
+Tên ngân hàng trong tin chỉ hiện khi là ngân hàng bot biết (`tcb`, `ocb`, `tpb`, `cake`); nhãn khác hiện `?`, vì nhãn do thiết bị tự
 đặt. Bộ đếm giới hạn nằm trong bộ nhớ: bot khởi động lại thì đếm lại, nên cảnh báo có thể đến sớm hơn một chút.
 
 ## Quyền riêng tư
