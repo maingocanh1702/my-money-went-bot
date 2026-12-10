@@ -13,8 +13,9 @@ code; nếu bạn chỉ cần dựng bot, hãy đọc [README](README.vi.md) và
 ## 1. Tổng quan một câu
 
 Bot là **một ứng dụng FastAPI duy nhất** (một process, một người dùng) nhận
-webhook từ **SePay** (tài khoản ngân hàng) và **Google Apps Script** (email báo
-giao dịch thẻ), ghi mỗi giao dịch thành một dòng trong **Google Sheet của chính
+webhook từ **SePay** (tài khoản ngân hàng), **Google Apps Script** (email báo
+giao dịch thẻ) và **điện thoại của bạn** (noti đẩy của app ngân hàng, chuyển
+qua Shortcut iOS hoặc app nghe noti Android), ghi mỗi giao dịch thành một dòng trong **Google Sheet của chính
 bạn**, rồi hỏi/nhận phân loại qua **Telegram** (và tuỳ chọn **Zalo**). Không có
 database: Google Sheet là toàn bộ backend.
 
@@ -23,6 +24,7 @@ flowchart LR
     subgraph Nguồn giao dịch
       SP[🏦 SePay<br/>webhook tài khoản NH]
       GM[📧 Gmail + Apps Script<br/>email báo quẹt thẻ]
+      PH[📱 Shortcut iOS / Android<br/>noti đẩy app ngân hàng]
     end
     subgraph Kênh chat
       TG[Telegram]
@@ -32,6 +34,7 @@ flowchart LR
 
     SP -->|POST /webhook| APP
     GM -->|POST /webhook/email| APP
+    PH -->|POST /webhook/notification| APP
     TG <-->|POST /webhook<br/>+ Bot API| APP
     ZL <-->|POST /zalo/webhook<br/>+ Bot API| APP
     GH -->|POST /trigger/*| APP
@@ -70,9 +73,19 @@ handlers/
   sepay.py              ★ Pipeline giao dịch: xác thực → lọc → chống trùng →
                         gán tài khoản → ghi Sheet → cashback → phân loại.
   email_parser.py       Email ngân hàng → payload giống SePay (bản công khai: chỉ Cake).
+  email_unparsed.py     Email ngân hàng không parser nào đọc được: thử lại vài lần, rồi vào tab Email Unparsed + một cảnh báo.
+  noti_ingest.py        POST /webhook/notification: xác thực, giới hạn tốc độ, kiểm tra payload, lọc OTP,
+                        ghi dòng thô (đã che số) vào Noti Inbox trước mọi việc khác.
+  noti_process.py       Chế độ process: một noti đã lưu → cùng pipeline với SePay/email.
+  noti_parser.py        Chuyển noti tới đúng ngân hàng (bank_hint, hoặc tự nhận ra khi "auto")
+                        rồi parse; noti_parser_tcb/ocb/tpb.py là parser từng ngân hàng.
+  noti_payload.py       Kiểm tra payload, nhận diện OTP, che các dãy số dài.
+  noti_alerts.py        Cảnh báo chủ bot khi có noti hoặc email không đọc được.
+  noti_inbox_maintenance.py, noti_reprocess.py   Thời hạn lưu inbox; chạy lại dòng đã lưu qua pipeline.
   account_resolver.py   Giao dịch này thuộc tài khoản/thẻ nào (source_key).
   accounts.py           /accounts, wizard onboarding tài khoản mới, gán ngược lịch sử.
   transaction.py        Chọn danh mục (parent → sub), finalize, ghi ledger, học keyword.
+  own_transfer.py       Tiền chuyển giữa các tài khoản của bạn: tự ghép cặp, nút 🔁, hoàn tác.
   keywords.py           /keywords — luật tự phân loại theo từ khoá.
   allocation.py         /allocate — ngân sách tháng theo danh mục.
   manage.py             /manage — thêm/sửa/xoá danh mục, hạn mức ngày.
@@ -89,11 +102,12 @@ card_templates/         YAML định nghĩa thẻ (cake_freedom, example_visa) +
 google_apps_script.js   Script chạy trong Google Apps Script: quét Gmail mỗi phút, gửi email về bot.
 storage/                Kết nối PostgreSQL (TLS nghiêm ngặt) — CHƯA được dùng, xem §10.
 scripts/                Công cụ vận hành: giả lập webhook, kiểm tra dữ liệu cá nhân,
-                        so sánh parity với repo private, đối soát cashback, lấy Zalo chat id.
-tests/unit/             ~550 test, chạy không cần mạng.
+                        so sánh parity với repo private, đối soát cashback, lấy Zalo chat id,
+                        chạy lại / đối soát / che số / xuất fixture cho Noti Inbox.
+tests/unit/             ~1.300 test, chạy không cần mạng.
 ```
 
-Hai file lớn nhất là `main.py` (~3.800 dòng) và `sheets.py` (~3.900 dòng). Nếu
+Hai file lớn nhất là `main.py` (~3.800 dòng) và `sheets.py` (~4.400 dòng). Nếu
 chỉ đọc ba file để hiểu bot, hãy đọc `handlers/sepay.py`, `sheets.py` và
 `main.py` theo thứ tự đó.
 
@@ -108,8 +122,9 @@ Tất cả nằm trong `main.py`. Trang docs tự sinh của FastAPI bị tắt
 |---|---|---|---|
 | `POST /webhook` | Telegram **và** SePay (chung một URL) | Telegram: header `X-Telegram-Bot-Api-Secret-Token` = `TELEGRAM_WEBHOOK_SECRET`. SePay: header `Authorization: Apikey <SEPAY_SECRET>` | Có `update_id` → Telegram, trả 200 ngay và xử lý nền. Không có → SePay, **xử lý xong rồi mới trả lời** |
 | `POST /webhook/email` | Google Apps Script | `secret` trong body = `EMAIL_SECRET` | Parse email → cùng pipeline với SePay |
+| `POST /webhook/notification` | Shortcut iOS / app nghe noti Android trên điện thoại | `Authorization: Bearer <NOTI_SECRET>` (trống hoặc dưới 32 ký tự → 503, endpoint tắt) | Ghi dòng thô đã che số vào `Noti Inbox` trước, rồi (`NOTI_MODE=process`) parse → cùng pipeline với SePay. Mọi kết quả đều trả 200, trả 503 để điện thoại gửi lại |
 | `POST /zalo/webhook` | Zalo Bot Platform | header `X-Bot-Api-Secret-Token` = `ZALO_SECRET_TOKEN` | Chỉ khi `ZALO_ENABLED`; xử lý nền |
-| `POST /trigger/weekly`, `/monthly-report`, `/monthly-allocation`, `/auto-alloc-fallback`, `/daily-recap` | GitHub Actions / crontab | `Authorization: Bearer <CRON_SECRET>` (hoặc `?secret=`) | Chạy job nền, trả 200 ngay |
+| `POST /trigger/weekly`, `/monthly-report`, `/monthly-allocation`, `/auto-alloc-fallback`, `/daily-recap`, `/noti-inbox-maintenance`, `/noti-reprocess` | GitHub Actions / crontab | `Authorization: Bearer <CRON_SECRET>` (hoặc `?secret=`) | Chạy job nền, trả 200 ngay |
 | `GET /healthz`, `GET /` | Railway healthcheck | — | Trả OK |
 
 So sánh secret luôn dùng `hmac.compare_digest` (chống timing attack).
@@ -126,7 +141,8 @@ nếu ghi lỗi giao dịch sẽ biến mất vĩnh viễn (SePay không gửi l
 ## 4. Hành trình của một giao dịch (luồng chính)
 
 Đây là phần quan trọng nhất. Hàm trung tâm là
-`handlers/sepay.py::_handle_transaction`, dùng chung cho cả SePay lẫn email.
+`handlers/sepay.py::_handle_transaction`, dùng chung cho cả SePay, email lẫn
+noti đẩy.
 
 ```mermaid
 flowchart TD
@@ -137,7 +153,7 @@ flowchart TD
     D -->|có| E1[Ghi tab Excluded Events, dừng]
     D -->|không| F{Là email huỷ giao dịch?}
     F -->|có| G[Đảo ngược dòng gốc<br/>cancel_tx]
-    F -->|không| H{Trùng chéo nguồn?<br/>SePay ↔ email}
+    F -->|không| H{Trùng chéo nguồn?<br/>SePay ↔ email ↔ noti}
     H -->|có| E2[Ghi Excluded Events<br/>cross_source_duplicate]
     H -->|không| I[resolve_account<br/>→ account_id / source_key]
     I --> J{Claim ref_code<br/>tx_exists}
@@ -160,7 +176,7 @@ flowchart TD
     U -->|có| V[Mời chạy wizard onboarding]
 ```
 
-### 4.1 Hai nguồn, một định dạng
+### 4.1 Ba nguồn, một định dạng
 
 - **SePay**: SePay theo dõi tài khoản ngân hàng đã liên kết và POST JSON cho
   mỗi giao dịch (`transferAmount`, `transferType` in/out, `content`,
@@ -176,7 +192,20 @@ flowchart TD
   "email_<bank>"`. Từ đây trở đi mọi bước đều giống nhau. Thêm một ngân hàng =
   thêm sender vào `BANK_SENDERS` + viết một hàm `_parse_<bank>` (xem
   `_parse_cake`). Email "trông giống giao dịch" nhưng parse hỏng sẽ trả 503 để
-  không mất giao dịch khi ngân hàng đổi mẫu email.
+  không mất giao dịch khi ngân hàng đổi mẫu email. Việc thử lại này có giới
+  hạn (`handlers/email_unparsed.py`): sau 5 lần hoặc 30 phút, email được lưu
+  (dãy số dài cắt còn 4 số cuối) vào tab `Email Unparsed`, chủ bot nhận một
+  cảnh báo mỗi ngân hàng mỗi giờ, rồi email mới được xác nhận.
+- **Noti đẩy của app ngân hàng**: Shortcut iOS 27 (hoặc app nghe noti
+  Android) gửi từng noti tới `/webhook/notification`. Điện thoại không đọc lại
+  được noti cũ, nên dòng thô được ghi vào `Noti Inbox` (bỏ OTP, mọi dãy từ 8
+  chữ số trở lên cắt còn 4 số cuối) **trước khi** parse. `handlers/noti_parser.py`
+  chọn parser theo `bank_hint`, hoặc khi `bank_hint` = `auto` (hay để trống)
+  thì theo những gì ngân hàng in ở chỗ cố định trong noti, không bao giờ theo
+  nội dung chuyển khoản; không khớp hoặc khớp hơn một ngân hàng thì không đoán,
+  noti có dạng giao dịch sẽ thành `parse_failed` kèm cảnh báo. Đã có parser
+  cho Techcombank, OCB và TPBank; parser Cake là stub cho tới khi có mẫu thật.
+  Parser trả về cùng payload dạng SePay với `_source = "noti_<bank>"`.
 
 ### 4.2 Danh tính giao dịch (`ref_code`)
 
@@ -267,6 +296,15 @@ Dòng không bao giờ bị xoá vì ledger và cashback tham chiếu theo số 
      khác (đang gõ ngân sách, đang chọn danh mục của giao dịch trước…), giao
      dịch được **xếp hàng** vào `pending_tx_queue` thay vì phá thao tác đang dở;
      `/pending` sẽ lấy ra phân loại sau.
+- **Tiền chuyển giữa các tài khoản của bạn** (`handlers/own_transfer.py`): sau
+  khi ghi, một dòng tiền ra và một dòng tiền vào cùng số tiền, cùng loại tiền,
+  trên hai tài khoản đang theo dõi khác nhau, cách nhau tối đa 10 phút, được tự
+  ghép thành chuyển khoản (không tính là chi tiêu hay thu nhập) kèm nút Hoàn
+  tác. Chỉ ghép khi mỗi bên có đúng một ứng viên, và không bao giờ với dòng tiền
+  ra đã được phân loại. Nếu không, bảng chọn danh mục có nút **🔁 Chuyển tiền
+  giữa các tài khoản**, ghép trong vòng 30 phút.
+- Mọi thông báo (tiền vào, bảng chọn danh mục, tự phân loại theo keyword) đều
+  ghi tên tài khoản ("🏦 <tên tài khoản>").
 - Cuối cùng, nếu nguồn chưa gắn tài khoản → mời onboarding.
 
 ### 4.8 Phân loại và finalize (`handlers/transaction.py`)
@@ -374,6 +412,8 @@ dùng đầu (`_ensure_*_tab`).
 | `Bot State` | JSON trạng thái hội thoại theo khoá |
 | `Processed Refs` | Sổ claim `ref_code` (processing / committed / failed), giữ 7 ngày |
 | `Excluded Events` | Giao dịch cố ý không ghi và lý do |
+| `Noti Inbox` | Mọi noti đẩy đúng như lúc nhận (đã che số, bỏ OTP) và kết quả xử lý (`captured`, `recorded`, `duplicate`, `parse_failed`…); dòng cũ hơn `NOTI_INBOX_RETENTION_DAYS` (30) bị xoá hằng ngày |
+| `Email Unparsed` | Email ngân hàng trông như giao dịch nhưng không parser nào đọc được, sau khi hết lượt thử lại |
 | `Cashback Rules`, `Cashback Tx Tiers`, `Cashback Card Config` | Cấu hình cashback |
 | `Cashback Ledger` | Mỗi giao dịch thẻ một dòng cashback (kể cả 0đ, có lý do) |
 | `MCC Map` (+ tab loại trừ MCC) | Mẫu mô tả → mã MCC |
@@ -399,6 +439,8 @@ trên Railway; `crontab.txt` là phiên bản tương đương cho VPS. Giờ t�
 | 20:00 Chủ nhật | `/trigger/weekly` | Tóm tắt tuần |
 | 21:00 ngày 28–31 | `/trigger/monthly-report` | Báo cáo tháng (handler tự kiểm tra có phải ngày cuối tháng) |
 | (tuỳ chọn) 23:00 | `/trigger/daily-recap` | Recap cuối ngày, tự bỏ qua nếu không đặt hạn mức ngày |
+| 02:30 hằng ngày | `/trigger/noti-inbox-maintenance` | Xoá dòng `Noti Inbox` cũ hơn `NOTI_INBOX_RETENTION_DAYS` |
+| (chạy tay) | `/trigger/noti-reprocess` | Chạy lại các dòng `Noti Inbox` đã lưu qua pipeline (mặc định chạy thử; `scripts/noti_reprocess.py` gọi endpoint này) |
 
 Workflow tự bỏ qua khi `BOT_URL` vẫn là placeholder, nên bản fork chưa cấu
 hình sẽ không đỏ.
@@ -411,7 +453,9 @@ hình sẽ không đỏ.
   `CHAT_ID`, `SHEET_ID`, `GOOGLE_CREDS_JSON` (hoặc `GOOGLE_CREDS`),
   `SEPAY_SECRET`, `TELEGRAM_WEBHOOK_SECRET`, `EMAIL_SECRET`, `CRON_SECRET`;
   thêm `ZALO_BOT_TOKEN`, `ZALO_CHAT_ID`, `ZALO_SECRET_TOKEN` khi `ZALO_ENABLED`.
-  Thiếu một biến → app **từ chối khởi động** (credentials Google cũng được
+  `NOTI_SECRET` cố ý không bắt buộc: thiếu (hoặc dưới 32 ký tự) thì chỉ
+  `/webhook/notification` bị tắt.
+  Thiếu một biến bắt buộc → app **từ chối khởi động** (credentials Google cũng được
   parse thử lúc khởi động). Chế độ test được nhận diện khi `BOT_TOKEN` bắt đầu
   bằng `test:`.
 - **Chỉ chủ bot**: mọi update Telegram/Zalo từ chat khác `CHAT_ID`/`ZALO_CHAT_ID`
@@ -442,7 +486,8 @@ Khác biệt có chủ đích, được liệt kê trong `scripts/check_parity.s
 
 - Bản private parse email của các ngân hàng chủ dự án dùng (Techcombank, Hang
   Seng) và có template thẻ `techcombank_visa.yaml`; bản công khai chỉ có Cake
-  làm ví dụ và `example_visa.yaml`.
+  làm ví dụ và `example_visa.yaml`. Các parser noti đẩy (Techcombank, OCB,
+  TPBank) thì giống nhau ở cả hai bản.
 - `google_apps_script.js` bản công khai dùng placeholder.
 - Bản công khai có thêm `storage/postgres_connection.py`, test privacy guard
   và biến Postgres trong `.env.example`.
@@ -481,10 +526,11 @@ Chưa có code nào gọi nó; Google Sheets vẫn là nguồn sự thật duy n
 | Muốn… | Sửa ở |
 |---|---|
 | Thêm ngân hàng đọc qua email | `handlers/email_parser.py` (`BANK_SENDERS`, `_parse_<bank>`) + `BANK_SENDERS` trong `google_apps_script.js` |
+| Thêm ngân hàng đọc qua noti đẩy | Một file `handlers/noti_parser_<bank>.py`, đăng ký trong `_PARSERS` và, để `auto` nhận ra được, `_FINGERPRINTS` trong `handlers/noti_parser.py`; viết dựa trên mẫu thật đã ẩn danh (`scripts/noti_anonymise.py`), không bao giờ đoán định dạng |
 | Thêm một thẻ cashback | Một file `card_templates/<thẻ>.yaml`, kiểm tra bằng `card_templates/validate.py` |
 | Thêm lệnh mới | Handler trong `handlers/`, nối vào `_handle_command` (Telegram) và `_handle_zalo_text` (Zalo) trong `main.py`, thêm vào `set_my_commands` |
 | Thêm cột cho giao dịch | Chỉ thêm ở cuối (sau cột V) trong `append_transaction` |
-| Thêm chuỗi hiển thị | `i18n/vi.py` và `i18n/en.py`, dùng `t("key")` |
+| Thêm chuỗi hiển thị | `i18n/vi*.py` và `i18n/en*.py`, dùng `t("key")`; có test báo lỗi nếu thiếu key hoặc chuỗi tiếng Anh còn tiếng Việt |
 | Thử một webhook không cần ngân hàng | `scripts/sim_webhook.py` |
 
 Chạy test: `pip install -r requirements-dev.txt && pytest tests/unit/ -q`.

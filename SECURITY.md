@@ -20,10 +20,16 @@ That also means the security of your deployment is yours to keep. In practice:
   the other end at the same time — `SEPAY_SECRET` in the SePay dashboard,
   `EMAIL_SECRET` in the Apps Script, `TELEGRAM_WEBHOOK_SECRET` in `setWebhook`.
   A mismatch rejects real traffic; a blank one accepts forged traffic.
+- **If you use the push-notification path, treat `NOTI_SECRET` like the
+  others.** It must be at least 32 characters, or `/webhook/notification`
+  stays off. It lives inside the iOS Shortcut (or the Android macro) together
+  with your server URL, so never share the Shortcut or post a screenshot of
+  it: whoever holds the secret can post fake transactions into your Sheet.
+  If it leaks, set a new value on Railway and in the Shortcut.
 - **Share the Google Sheet with the service account only.** It needs Editor on
   that one Sheet, nothing else in your Drive.
-- **Rotate anything that leaks.** A leaked `EMAIL_SECRET` plus your Railway URL
-  is enough for someone to write fabricated transactions into your Sheet.
+- **Rotate anything that leaks.** A leaked `EMAIL_SECRET` or `NOTI_SECRET` plus
+  your Railway URL is enough for someone to write fabricated transactions into your Sheet.
 
 ## Reporting a vulnerability
 
@@ -41,11 +47,13 @@ Please do not test against anyone else's deployment. Reproduce on your own.
 ## Scope
 
 In scope: anything in this repository — the webhook endpoints and their
-authentication, the Apps Script, the Sheets access paths, dependency issues
+authentication, the Apps Script, the iOS Shortcut and Android macro guides in
+`docs/noti/`, the masking and OTP screening of stored notifications, the Sheets
+access paths, dependency issues
 that are actually reachable from this code.
 
-Out of scope: the security of Telegram, Zalo, SePay, Google, or Railway
-themselves; and misconfiguration of an individual deployment (a missing secret,
+Out of scope: the security of Telegram, Zalo, SePay, Google, Railway, Apple
+Shortcuts or your bank's app themselves; and misconfiguration of an individual deployment (a missing secret,
 a Sheet shared publicly). Those are worth an ordinary issue if the docs led you
 there — a setup guide that talks someone into an insecure configuration *is* a
 bug in this repository.

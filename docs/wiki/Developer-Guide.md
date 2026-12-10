@@ -27,7 +27,7 @@ GOOGLE_CREDS=credentials.json
 pytest tests/unit/ -v
 ```
 
-There are 440+ unit tests. They use an in-memory fake spreadsheet and never call Google APIs, so the whole suite runs in about a second.
+There are about 1,300 unit tests. They use an in-memory fake spreadsheet and never call Google APIs or the network, so the whole suite runs in seconds.
 
 CI also runs `python3 scripts/check_no_personal_data.py`, which fails the build if a real account identifier, secret, or home-directory path lands in the tree. Run it before opening a pull request.
 
@@ -41,8 +41,12 @@ CI also runs `python3 scripts/check_no_personal_data.py`, which fails the build 
 | `telegram_api.py` | Telegram Bot API wrapper |
 | `messenger.py` | Dual-channel send (Telegram + Zalo); strips markup for Zalo |
 | `utils.py` | Money parsing, and `md_safe` for text that came from outside |
-| `handlers/sepay.py` | SePay + e-mail webhook handling, dedup, exclusion ledger |
+| `handlers/sepay.py` | The transaction pipeline shared by SePay, e-mail and push notifications: dedup, exclusion ledger, account, cashback, categorize |
 | `handlers/email_parser.py` | Bank notification e-mail → transaction |
+| `handlers/email_unparsed.py` | Bounded retry for an e-mail no parser reads, then the `Email Unparsed` tab |
+| `handlers/noti_ingest.py`, `handlers/noti_process.py` | `POST /webhook/notification`: auth, OTP screen, masked row in `Noti Inbox`, then the pipeline |
+| `handlers/noti_parser.py`, `handlers/noti_parser_<bank>.py` | Push notification → transaction; routes by `bank_hint` or recognises the bank (`auto`). Techcombank, OCB, TPBank |
+| `handlers/own_transfer.py` | Moves between your own accounts: automatic pairing, the 🔁 button, undo |
 | `handlers/account_resolver.py` | Which account a transaction belongs to |
 | `handlers/transaction.py` | Transaction categorization flow |
 | `handlers/accounts.py` | Account onboarding and assignment |
@@ -51,18 +55,15 @@ CI also runs `python3 scripts/check_no_personal_data.py`, which fails the build 
 | `handlers/report.py`, `handlers/reports.py` | `/report` and the scheduled summaries |
 | `handlers/zalo_render.py`, `handlers/zalo_queue.py` | Zalo rendering and picker state |
 | `card_templates/` | YAML card definitions, their schema and validator |
-| `scripts/` | Operational helpers — privacy guard, parity check, webhook simulator |
-| `handlers/report.py` | Reporting |
+| `i18n/` | Vietnamese and English strings, used through `t("key")` |
+| `scripts/` | Operational helpers — privacy guard, parity check, webhook simulator (`sim_webhook.py noti-android …` for the push path), Noti Inbox reprocess and anonymisation |
 | `tests/unit/` | Unit tests |
 
 ## Production notes
 
-Production always requires `SEPAY_SECRET` and `CRON_SECRET`, plus the variables for **at least one chat channel**:
+Production requires `BOT_TOKEN`, `CHAT_ID`, `SHEET_ID`, Google credentials, `SEPAY_SECRET`, `TELEGRAM_WEBHOOK_SECRET`, `EMAIL_SECRET` and `CRON_SECRET` (`config.py`). Telegram is always required; Zalo is a second channel on top, and `ZALO_ENABLED=true` adds `ZALO_SECRET_TOKEN` to the required list. The app refuses to start when one is missing (validation is skipped in test mode, i.e. when `BOT_TOKEN` starts with `test:`).
 
-- Telegram channel: `BOT_TOKEN`, `CHAT_ID`, `TELEGRAM_WEBHOOK_SECRET`
-- Zalo channel: `ZALO_ENABLED`, `ZALO_BOT_TOKEN`, `ZALO_CHAT_ID`, `ZALO_SECRET_TOKEN`
-
-The app refuses to start unless at least one channel is fully configured (validation is skipped in test mode, i.e. when `BOT_TOKEN` starts with `test:`). `BOT_TOKEN`/`CHAT_ID` are optional — a Zalo-only deployment runs without them.
+`NOTI_SECRET` is deliberately not required: without it, or with fewer than 32 characters, only `/webhook/notification` is off (503).
 
 ## Contributing
 

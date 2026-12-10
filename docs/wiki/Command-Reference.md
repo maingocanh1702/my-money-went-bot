@@ -27,9 +27,12 @@ Lists tracked accounts and account management actions.
 
 Common flows:
 
-- Add a new account.
-- Assign old unmapped transactions to an account.
+- Add a new account (`/accounts add`).
+- Assign old unmapped transactions to an account (`/accounts assign <slug>`).
+- Rename an account: `/accounts rename <slug> <new name>` changes the display name shown on notices and reports; the slug and its history stay the same.
 - Review account names and source routing.
+
+Every transaction notice (income, category picker, keyword auto-categorize) carries a "🏦 <account name>" line, so you can see which account it came from. An account the bot does not know yet shows "chưa xác định".
 
 ## `/manage`
 
@@ -140,11 +143,16 @@ the ledger does. So is anything older than 30 days, in both directions.
 
 ## `/transfer` and `/cc pay`
 
-Records money you moved yourself: `/transfer` between two of your accounts, `/cc pay` for a credit-card payment. Neither counts as spending.
+Records money you moved yourself: `/transfer <amount> <from> <to>` between two of your accounts, `/cc pay` for a credit-card payment. Neither counts as spending.
+
+You rarely need `/transfer` when both accounts are tracked:
+
+- **Automatic.** When money leaves one tracked account and the same amount and currency arrives on another within 10 minutes (either order), the bot pairs the two, keeps them out of spending and income, and shows an Undo button. It pairs only when exactly one candidate fits on both sides, and never relabels a transaction you already categorized.
+- **The 🔁 button.** When it is not sure, the category picker of the outgoing transaction has **🔁 Chuyển tiền giữa các tài khoản** (Telegram and Zalo). It flags the row as a transfer and pairs it with the matching incoming row within 30 minutes. `/report` counts the move once, and balances do not change.
 
 ## `/lang`
 
-Switches the bot's language between Vietnamese and English.
+Switches the bot's language between Vietnamese and English. It covers the whole bot, Zalo included, and the choice survives restarts and deploys. Sheet values, the `đ` suffix and the words the bot reads in your input stay Vietnamese.
 
 ## `/help` and `/start`
 

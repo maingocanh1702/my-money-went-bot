@@ -74,4 +74,6 @@ Expected tabs include:
 | `Keyword Rules` | Auto-categorization rules |
 | `Bot State` | Telegram/Zalo wizard + picker state |
 | `Monthly Reports` | Archived monthly reports |
+| `Noti Inbox` | Bank-app push notifications as received (long digit runs cut to the last 4, OTPs dropped) and what became of each; only if you use the push path |
+| `Email Unparsed` | Bank emails that looked like a transaction but no parser could read, saved after 5 attempts or 30 minutes |
 

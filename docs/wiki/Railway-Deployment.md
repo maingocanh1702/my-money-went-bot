@@ -38,6 +38,14 @@ Zalo channel — optional, adds a second channel (see [Zalo Setup](Zalo-Setup)):
 | `ZALO_CHAT_ID` | Your Zalo chat id (discover with `scripts/zalo_get_updates.py`); also the only accepted sender. |
 | `ZALO_SECRET_TOKEN` | Matches the `X-Bot-Api-Secret-Token` header Zalo sends. Required when `ZALO_ENABLED=true`. |
 
+Bank-app push notifications — optional, the free path without SePay (see [the guide](https://github.com/maingocanh1702/my-money-went-bot/blob/main/docs/noti/README.md)):
+
+| Variable | Notes |
+|---|---|
+| `NOTI_SECRET` | At least 32 characters (`openssl rand -hex 32`); the iOS Shortcut sends it as `Authorization: Bearer <NOTI_SECRET>`. Unset or shorter, `/webhook/notification` answers 503 and the rest of the bot runs normally. |
+| `NOTI_MODE` | `process` (default) records transactions. `capture` only stores notifications in the `Noti Inbox` tab, useful for the first days. |
+| `NOTI_INBOX_RETENTION_DAYS` | Default `30`. Raw notification text older than this is deleted from `Noti Inbox` every day. |
+
 ## 3. Convert Google credentials to one line
 
 Railway variables work best when `GOOGLE_CREDS_JSON` is pasted as one line.
@@ -77,6 +85,7 @@ Use these URLs:
 | SePay | `https://your-app.up.railway.app/webhook` |
 | Telegram | same `/webhook` URL, registered through `setWebhook` |
 | Zalo (if used) | `https://your-app.up.railway.app/zalo/webhook` — see [Zalo Setup](Zalo-Setup) |
+| iOS Shortcut / Android macro (if used) | `https://your-app.up.railway.app/webhook/notification` — see [the iOS 27 Shortcut guide](https://github.com/maingocanh1702/my-money-went-bot/blob/main/docs/noti/capture-ios27-shortcut.md) |
 
 Telegram webhook command:
 
