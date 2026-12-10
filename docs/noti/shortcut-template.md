@@ -9,7 +9,9 @@ Chưa có link nào. Ba điểm bên dưới chưa kiểm chứng trên điện 
 
 Một Shortcut duy nhất, giống Shortcut đang chạy thật:
 
-- Trigger **Khi tôi nhận được thông báo từ** app ngân hàng (mẫu đầu tiên: Techcombank, `bank_hint = tcb`).
+- Trigger **Khi tôi nhận được thông báo từ** các app ngân hàng đã có parser (Techcombank, OCB, TPBank), `bank_hint = auto`:
+  bot tự nhận ra ngân hàng từ noti, nên một mẫu dùng được cho mọi ngân hàng đã hỗ trợ. Người nhập bỏ khỏi trigger
+  những app họ không dùng (cần kiểm tra trên máy: trigger nhiều app có đi kèm khi nhập không).
 - (Nên có) bước **Định dạng ngày** ISO 8601 có giờ cho `posted_at`, và bước dừng khi tiêu đề/nội dung chứa OTP.
 - **Lấy nội dung của URL**: `POST` tới `https://<domain>/webhook/notification`, header `Authorization = Bearer <secret>`,
   JSON gồm `platform` (`ios`), `bank_hint`, `device_id`, `client_version` (`ios-shortcut-1`), `title`, `subtitle`,
@@ -49,6 +51,7 @@ Automation không (cần kiểm tra trên máy).
 
 ## Giới hạn
 
-- Trigger gắn với một app ngân hàng: mỗi ngân hàng cần một bản mẫu riêng, và ngân hàng đó vẫn phải có parser trong
-  `handlers/noti_parser.py` (hiện mới có Techcombank).
+- Một mẫu `bank_hint = auto` dùng chung cho mọi ngân hàng, nhưng mỗi ngân hàng vẫn phải có parser và dấu nhận diện
+  trong `handlers/noti_parser.py` (hiện có Techcombank, OCB, TPBank). Thêm ngân hàng mới vào trigger mà chưa có parser
+  thì noti của nó lên server mà không được ghi.
 - Ai nhập mẫu thì secret của họ nằm trong Shortcut của họ. Nhắc họ đừng chia sẻ tiếp (xem cảnh báo ở Bước 8).

@@ -9,7 +9,7 @@
 
 **Automatic transaction tracking for any bank account and any card — credit and debit alike.** Every transaction lands in a Google Sheet you own and gets categorized from **Telegram** — or from **Zalo**, if that is where you live. No manual entry, no bank login, no third-party data store.
 
-📱 **New — no SePay subscription needed.** On an iPhone with iOS 27, a free Shortcut forwards your bank app's own push notifications straight to the bot: no SePay, no ApiPay, nothing to pay per transaction. It is built for any bank, in any country, whose app sends push notifications: Techcombank is supported today and adding your bank is one small parser. Vietnamese bank accounts can also go through SePay. [How it works →](#any-bank-app--via-push-notifications)
+📱 **New — no SePay subscription needed.** On an iPhone with iOS 27, a free Shortcut forwards your bank app's own push notifications straight to the bot: no SePay, no ApiPay, nothing to pay per transaction. It is built for any bank, in any country, whose app sends push notifications: Techcombank, OCB and TPBank are supported today, one Shortcut can cover all of them, and adding your bank is one small parser. Vietnamese bank accounts can also go through SePay. [How it works →](#any-bank-app--via-push-notifications)
 
 > 🙏 **Credits:** built on top of patterns from [`maddyle8124/spend-less-bot`](https://github.com/maddyle8124/spend-less-bot). Big thanks to Maddy — without that seed this wouldn't exist.
 
@@ -103,7 +103,7 @@ assistant only ever needs to know *where* to click, not what your values are.
 
 - **Vietnamese bank accounts** — link them to [SePay](https://sepay.vn) and every transfer, card payment or salary arrives as a webhook within seconds. SePay's free plan covers 50 transactions a month; see [What SePay costs](#what-sepay-costs).
 - **Cards — credit and debit** — your bank emails you for every swipe, and a small Google Apps Script forwards those emails to the bot. Both card types travel the identical path; a debit card needs no code of its own, only an alert email. This also covers any bank SePay hasn't signed. Costs nothing.
-- **Your bank app's push notifications — new, free** — an iOS 27 Shortcut (or an Android notification listener) forwards each notification from your bank app to the bot. No SePay or ApiPay account and no per-transaction fee; the phone does the work. Techcombank today; see [Any bank app — via push notifications](#any-bank-app--via-push-notifications).
+- **Your bank app's push notifications — new, free** — an iOS 27 Shortcut (or an Android notification listener) forwards each notification from your bank app to the bot. No SePay or ApiPay account and no per-transaction fee; the phone does the work. Techcombank, OCB and TPBank today, all from one Shortcut; see [Any bank app — via push notifications](#any-bank-app--via-push-notifications).
 
 Either way the transaction is written to a Google Sheet *you own*, tagged with the account it came from, and categorized with one tap — or with no tap at all, once you've taught the bot a keyword rule. `/report` then slices everything by account, by category, and by week / month / quarter / year.
 
@@ -305,9 +305,11 @@ Cake ships as the worked example. **Any card — credit or debit — and any ban
 | Bank | Arrives as | Status |
 |---|---|---|
 | Techcombank | push notification (iOS 27 Shortcut) | parsed and recorded |
+| OCB | push notification (iOS 27 Shortcut) | parsed and recorded |
+| TPBank | push notification (iOS 27 Shortcut) | parsed and recorded (incoming seen; outgoing assumed to mirror it) |
 | Cake by VPBank | push notification | stored only; Cake still uses email until there are samples |
 
-The phone forwards each notification from the bank app you pick; the bot parses it into the same payload as SePay and email, so accounts, categories, reports and dedup are shared. `NOTI_MODE=capture` stores notifications without recording anything, which is the safe way to try it first. Limits worth knowing: the phone must be on and online, and a notification you swipe away before the Shortcut runs is never seen. Adding a bank means a few real notification samples (export and anonymise them with `scripts/export_noti_fixtures.py`) and one parser module like `handlers/noti_parser_tcb.py`, registered in `handlers/noti_parser.py`. Full guide: [`docs/noti/README.md`](docs/noti/README.md).
+The phone forwards each notification from the bank app you pick; the bot parses it into the same payload as SePay and email, so accounts, categories, reports and dedup are shared. `NOTI_MODE=capture` stores notifications without recording anything, which is the safe way to try it first. Limits worth knowing: the phone must be on and online, and a notification you swipe away before the Shortcut runs is never seen. Adding a bank means a few real notification samples (export and anonymise them with `scripts/export_noti_fixtures.py`) and one parser module like `handlers/noti_parser_tcb.py`, registered in `handlers/noti_parser.py` with a fingerprint in `detect_bank` (what the bank always prints at a fixed place) so the one-for-all Shortcut recognises it. Full guide: [`docs/noti/README.md`](docs/noti/README.md).
 
 ---
 
@@ -627,20 +629,24 @@ For a bank SePay does not cover, or to drop the SePay fee altogether, your iPhon
 
 **B. On the iPhone** (menu names can differ slightly between iOS 27 builds)
 
-1. **Shortcuts → Automation → +**, pick the **Notification** trigger ("When I receive a notification from an app") and choose **your bank app only**. Leave the title/body filters empty: the server does the filtering. Set it to **run immediately**, not "ask before running".
+1. **Shortcuts → Automation → +**, pick the **Notification** trigger ("When I receive a notification from an app") and choose **your bank apps only**: one, or every supported bank you use (Techcombank, OCB, TPBank) in the same trigger. Do not add apps of banks without a parser (their notifications would leave the phone for nothing) and no other apps. Leave the title/body filters empty: the server does the filtering. Set it to **run immediately**, not "ask before running".
 2. Add **Format Date**. Input: the notification's date. Format: **ISO 8601, with the time** (for example `2026-12-04T17:26:09+07:00`). Do not skip this: a notification with a missing or date-only `posted_at` cannot be recorded.
 3. Add **Get Contents of URL**: URL `https://<your-domain>/webhook/notification`, method `POST`, header `Authorization` = `Bearer <NOTI_SECRET>`, request body **JSON**. Add these fields (all text) right inside the action, no separate Dictionary needed:
 
    | Key | Value |
    |---|---|
    | `platform` | `ios` |
-   | `bank_hint` | `tcb` for Techcombank (typed in) |
+   | `bank_hint` | `auto`: the bot recognises the bank from the notification. Or type the bank in (`tcb`, `ocb`, `tpb`) for a Shortcut that listens to one bank only |
    | `title` | the notification's title |
    | `subtitle` | the notification's subtitle (skip if there is none) |
    | `body` | the notification's body |
    | `posted_at` | the result of **Format Date** |
    | `device_id` | any name, e.g. `iphone-1` |
    | `client_version` | any text, e.g. `ios-shortcut-1` |
+
+   Send `title`, `subtitle` and `body` as separate keys, exactly as above. A Shortcut that joins title and body into one text block cannot be read for any bank.
+
+   **One Shortcut for every bank.** With `bank_hint` = `auto` the bot looks only at what the bank prints at a fixed place (Techcombank: a `+ VND …` / `- VND …` title and an `Account:` first line; OCB: a `D/M H:MM` date followed by `Tài khoản:`; TPBank: a `(TPBank):` first line), never at the transfer memo, which the sender writes. That only picks the parser, which still checks every line. A notification that fits no bank, or more than one, is never guessed: if it carries an amount it ends `parse_failed` and you get an alert. Switching from one Shortcut per bank to one for all records nothing twice, but turn the old per-bank Shortcuts off, or each notification is sent twice.
 
 4. Recommended: before that action, add an **If** that stops the Shortcut when the title or body contains `OTP`, `mã xác thực` or `mật khẩu`. The server drops OTP messages anyway, but this keeps them from leaving the phone at all.
 5. The first time it runs, iOS asks whether the Shortcut may connect to your domain. Choose **Always Allow**, or later runs silently fail to send.

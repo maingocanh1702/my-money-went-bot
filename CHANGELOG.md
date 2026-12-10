@@ -2,6 +2,23 @@
 
 All notable changes to MyMoneyWent will be documented in this file.
 
+## Noti ingestion: one Shortcut for every bank (unreleased)
+
+A notification sent with `bank_hint` = `auto` (or blank) is routed to the bank it
+is recognised as (`noti_parser.detect_bank`), so one iPhone Shortcut can listen
+to every bank app instead of one Shortcut per bank. A fingerprint reads only
+what the bank writes at a fixed place (Techcombank: the signed `VND` title and an
+`Account:` first line; OCB: the `D/M H:MM` date followed by `Tài khoản:`; TPBank:
+a `(TPBank):` first line), never the memo, and only picks the parser: that parser
+still checks every line and fails closed. No fingerprint, or more than one, routes
+nowhere (a transaction-shaped push ends `parse_failed` with an alert, never a
+guess). A typed `bank_hint` and then `BANK_APPS[app_id]` still win. An `auto`
+push reads exactly as the same push with its bank typed in (same reference), and
+the stored masked row is recognised the same way, so a reprocess lands on the
+same key. The `parse_failed` alert now names the recognised bank instead of the
+client's label ("auto" showed as `?`). Behaviour change: a blank `bank_hint`
+used to route nowhere and is now recognised.
+
 ## Noti ingestion, phase 1: notifications become transactions (unreleased)
 
 A bank-app push notification sent to `POST /webhook/notification` is now

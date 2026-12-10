@@ -38,7 +38,7 @@ from config import (
 )
 from handlers import noti_alerts, noti_process
 from handlers.noti_inbox_maintenance import enforce_inbox_row_cap
-from handlers.noti_parser import is_transaction_shaped_notification, parse_notification
+from handlers.noti_parser import is_transaction_shaped_notification, parse_notification, route_bank
 from handlers.noti_payload import (
     PayloadError,
     looks_like_label,
@@ -388,7 +388,8 @@ async def _ingest(request: Request, seen: dict) -> tuple[str, JSONResponse]:
         return "captured", _reply(200, status="captured")
 
     result = await noti_process.process_notification(parse_input, received_at)
-    await _record_outcome(row_number, values, result, label)
+    # The alert names the bank the push was read as: a Shortcut for every bank sends bank_hint "auto".
+    await _record_outcome(row_number, values, result, route_bank(parse_input) or label)
     await enforce_inbox_row_cap(row_number)
     if result.http_status != 200:
         return result.status, _reply(result.http_status, error="retryable processing failure")

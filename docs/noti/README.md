@@ -54,7 +54,8 @@ số trong noti (tài khoản đã gắn qua email vẫn khớp, không phải g
 
 ### OCB (`ocb`) và TPBank (`tpb`) được đọc như thế nào
 
-Đặt `bank_hint` = `ocb` hoặc `tpb` trong Shortcut / macro của app ngân hàng tương ứng. **Mỗi tài khoản chỉ nên
+Đặt `bank_hint` = `ocb` hoặc `tpb` trong Shortcut / macro của app ngân hàng tương ứng, hoặc `auto` cho một Shortcut
+dùng chung (xem "Một Shortcut cho mọi ngân hàng" bên dưới). **Mỗi tài khoản chỉ nên
 có một thiết bị gửi noti** (hai điện thoại cùng gửi sẽ cho hai dòng `Noti Inbox`; cả hai cùng khoá nên bị loại trùng,
 nhưng đừng dựa vào đó).
 
@@ -76,6 +77,31 @@ Cả hai đọc **theo dòng cố định**, không tìm kiếm trong nội dung
   `noti_tpb:****<4 số cuối>`). Tài khoản TPBank đã nhận qua SePay dùng khoá `sepay:<số đầy đủ>` nên cần gắn một lần.
 - TPBank vừa có SePay vừa có noti: hai nguồn của cùng một giao dịch được loại trùng như TCB (cùng số tiền, chiều,
   trong ±180 giây).
+
+### Một Shortcut cho mọi ngân hàng (`bank_hint` = `auto`)
+
+Thay vì mỗi ngân hàng một Shortcut, có thể làm **một** automation có trigger là app của mọi ngân hàng bạn dùng, và đặt
+`bank_hint` = `auto` (để trống cũng được). Bot tự nhận ra ngân hàng từ chính noti:
+
+| Ngân hàng | Bot nhận ra nhờ |
+| --- | --- |
+| Techcombank (`tcb`) | title dạng `+ VND …` / `- VND …` **và** dòng đầu body là `Account: …` |
+| OCB (`ocb`) | dòng đầu `D/M H:MM` ngay sau đó là `Tài khoản:` |
+| TPBank (`tpb`) | dòng đầu là `(TPBank): …` |
+
+- Nhận ra **không phải** đọc: noti vẫn đi qua đúng parser của ngân hàng đó, khác khuôn thì vẫn `parse_failed`.
+- Bot chỉ nhìn title và dòng đầu, những chỗ **ngân hàng** viết, không bao giờ nhìn nội dung chuyển khoản: người gửi tiền
+  không thể viết nội dung để noti bị đọc thành ngân hàng khác.
+- Không khớp khuôn nào, hoặc khớp hơn một khuôn: bot **không đoán**. Noti có số tiền thành `parse_failed` và bạn nhận cảnh
+  báo (cảnh báo ghi tên ngân hàng bot nhận ra, `?` nếu không nhận ra).
+- Cùng một noti gửi với `auto` hay với mã ngân hàng gõ tay cho **cùng một khoá**: chuyển từ Shortcut từng ngân hàng sang
+  Shortcut gộp không ghi trùng giao dịch nào. Nhưng đừng để cả hai Shortcut cùng chạy cho một app: mỗi noti sẽ gửi hai lần.
+- `bank_hint` gõ tay (ví dụ `tcb`) vẫn thắng: Shortcut cũ không đổi gì.
+- **Chỉ thêm vào trigger app của ngân hàng có parser** (hiện là Techcombank, OCB, TPBank). App khác (Vietcombank, MB,
+  BIDV, VietinBank, VPBank, VIB…) chưa có parser: noti của chúng lên server mà không ghi được gì, chỉ tốn cảnh báo, và
+  nội dung noti (kể cả OTP nếu có) đã rời máy.
+- Gửi `title`, `subtitle` và `body` **riêng từng khoá** như bước 4b của [hướng dẫn iPhone](capture-ios27-shortcut.md).
+  Gộp title và body thành một khối chữ thì không ngân hàng nào đọc được.
 
 Noti Cake chưa có parser: noti Cake có số tiền sẽ thành `parse_failed` (và bạn nhận cảnh báo), nên **đừng bật
 Shortcut / macro cho Cake** cho tới khi có mẫu. Cake vẫn đi qua email.

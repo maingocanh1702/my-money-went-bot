@@ -1,6 +1,6 @@
 """handlers/noti_parser_ocb.py — OCB OMNI push notifications, written against a real sample (2026-12-08).
 
-    Thông báo biến động số dư          title (not read: the bank is chosen by bank_hint)
+    Thông báo biến động số dư          title (not read: the bank is chosen by bank_hint or by detect_bank)
     08/12 15:14                        the bank's date and time, no year
     Tài khoản: 123456                  the account, as the app prints it (6 digits in the sample)
     Số tiền: +2,000 VND                the sign is the direction: + in, - out
