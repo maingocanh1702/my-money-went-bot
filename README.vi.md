@@ -252,15 +252,16 @@ Cùng các flow đó trên Zalo — keyword rule và một giao dịch được 
 
 <img src="docs/screenshots/zalo-bot.PNG" width="48%" alt="Keyword rules and an auto-categorized transaction on Zalo" />
 
-**Noti đẩy của app ngân hàng.** Noti Techcombank được Shortcut iOS 27 chuyển lên bot, giao dịch tương ứng trên Telegram (tự cài tài khoản mới từ noti, rồi một khoản tiền ra hỏi danh mục), và cảnh báo cùng giao dịch đó trên Zalo. Tên, số tài khoản và số dư đã được che:
+**Noti đẩy của app ngân hàng.** Shortcut iOS 27, trước là bản chỉ cho Techcombank, sau là một Shortcut dùng chung cho Techcombank, OCB và TPBank (`bank_hint` = `auto`); giao dịch mà một noti Techcombank trở thành trên Telegram (tự cài tài khoản mới từ noti, rồi một khoản tiền ra hỏi danh mục); và cảnh báo cùng giao dịch đó trên Zalo. Tên, số tài khoản và số dư đã được che, URL server và secret đã được thay bằng chữ giữ chỗ:
 
 <table>
   <tr>
     <td><img src="docs/screenshots/noti-ios-shortcut.png" alt="Automation Shortcut iOS 27: khi có noti Techcombank thì POST JSON tới /webhook/notification" /></td>
-    <td><img src="docs/screenshots/noti-telegram.png" alt="Telegram: tiền vào ghi từ noti, cài tài khoản mới với source noti_tcb, tiền ra hỏi danh mục" /></td>
+    <td><img src="docs/screenshots/noti-ios-shortcut-all-banks.png" alt="Một automation Shortcut iOS 27 chạy khi có noti từ Techcombank, OCB OMNI hoặc TPBank Mobile, POST JSON với bank_hint auto tới /webhook/notification; URL server và NOTI_SECRET đã được thay bằng chữ giữ chỗ" /></td>
   </tr>
   <tr>
-    <td colspan="2"><img src="docs/screenshots/noti-iphone-push.png" width="60%" alt="Noti Techcombank trên màn hình khoá và tin nhắn Zalo của bot cho cùng giao dịch" /></td>
+    <td valign="top"><img src="docs/screenshots/noti-telegram.png" alt="Telegram: tiền vào ghi từ noti, cài tài khoản mới với source noti_tcb, tiền ra hỏi danh mục" /></td>
+    <td valign="top"><img src="docs/screenshots/noti-iphone-push.png" alt="Noti Techcombank trên màn hình khoá và tin nhắn Zalo của bot cho cùng giao dịch" /></td>
   </tr>
 </table>
 
@@ -649,11 +650,7 @@ Với ngân hàng SePay chưa hỗ trợ, hoặc để khỏi trả phí SePay, 
 
    Gửi `title`, `subtitle` và `body` **riêng từng khoá** như bảng trên. Shortcut gộp tiêu đề và nội dung thành một khối chữ thì không ngân hàng nào đọc được.
 
-   **Một Shortcut cho mọi ngân hàng.** Với `bank_hint` = `auto`, bot chỉ nhìn những gì ngân hàng in ở chỗ cố định (Techcombank: tiêu đề `+ VND …` / `- VND …` và dòng đầu `Account:`; OCB: ngày giờ `D/M H:MM` rồi tới `Tài khoản:`; TPBank: dòng đầu `(TPBank):`), không bao giờ nhìn nội dung chuyển khoản do người gửi tự viết. Việc này chỉ chọn parser; parser vẫn kiểm từng dòng. Noti không khớp ngân hàng nào, hoặc khớp hơn một, thì bot không đoán: nếu có số tiền, noti thành `parse_failed` và bạn nhận cảnh báo. Chuyển từ Shortcut từng ngân hàng sang Shortcut dùng chung không ghi trùng giao dịch nào, nhưng nhớ tắt các Shortcut cũ, nếu không mỗi noti bị gửi hai lần.
-
-   <img src="docs/screenshots/noti-ios-shortcut-all-banks.png" width="320" alt="Một automation Shortcut iOS 27 chạy khi có noti từ Techcombank, OCB OMNI hoặc TPBank Mobile, POST JSON với bank_hint auto tới /webhook/notification; URL server và NOTI_SECRET đã được thay bằng chữ giữ chỗ" />
-
-   Một automation, trigger gồm ba app ngân hàng, `bank_hint` = `auto`. URL server và secret trong ảnh đã được thay bằng chữ giữ chỗ: đừng bao giờ chia sẻ bản thật của bạn.
+   **Một Shortcut cho mọi ngân hàng.** Với `bank_hint` = `auto`, bot chỉ nhìn những gì ngân hàng in ở chỗ cố định (Techcombank: tiêu đề `+ VND …` / `- VND …` và dòng đầu `Account:`; OCB: ngày giờ `D/M H:MM` rồi tới `Tài khoản:`; TPBank: dòng đầu `(TPBank):`), không bao giờ nhìn nội dung chuyển khoản do người gửi tự viết. Việc này chỉ chọn parser; parser vẫn kiểm từng dòng. Noti không khớp ngân hàng nào, hoặc khớp hơn một, thì bot không đoán: nếu có số tiền, noti thành `parse_failed` và bạn nhận cảnh báo. Chuyển từ Shortcut từng ngân hàng sang Shortcut dùng chung không ghi trùng giao dịch nào, nhưng nhớ tắt các Shortcut cũ, nếu không mỗi noti bị gửi hai lần. Ảnh một Shortcut dùng chung cho cả ba ngân hàng nằm ở mục [Screenshots](#screenshots).
 
 4. Nên làm: trước action đó, thêm một **Nếu (If)** để dừng Shortcut khi tiêu đề hoặc nội dung chứa `OTP`, `mã xác thực` hoặc `mật khẩu`. Server vẫn bỏ noti OTP, nhưng cách này giữ chúng không rời khỏi điện thoại.
 5. Lần chạy đầu iOS sẽ hỏi Shortcut có được kết nối tới domain của bạn không. Chọn **Luôn cho phép**, nếu không các lần sau sẽ chạy mà không gửi được.
