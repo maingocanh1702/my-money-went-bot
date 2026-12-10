@@ -252,15 +252,16 @@ The same flows on Zalo — keyword rules and an auto-categorized transaction:
 
 <img src="docs/screenshots/zalo-bot.PNG" width="48%" alt="Keyword rules and an auto-categorized transaction on Zalo" />
 
-**Bank-app push notifications.** A Techcombank push forwarded by the iOS 27 Shortcut, the transaction it became on Telegram (a new account onboarded from the notification, then an outgoing transfer asking for its category), and the same alert on Zalo. Names, account numbers and balances are blacked out:
+**Bank-app push notifications.** The iOS 27 Shortcut, first for Techcombank alone, then one Shortcut for Techcombank, OCB and TPBank together (`bank_hint` = `auto`); the transaction a Techcombank push became on Telegram (a new account onboarded from the notification, then an outgoing transfer asking for its category); and the same alert on Zalo. Names, account numbers and balances are blacked out, and the server URL and secret are replaced by placeholders:
 
 <table>
   <tr>
     <td><img src="docs/screenshots/noti-ios-shortcut.png" alt="iOS 27 Shortcut automation: when a Techcombank notification arrives, POST it as JSON to /webhook/notification" /></td>
-    <td><img src="docs/screenshots/noti-telegram.png" alt="Telegram: incoming transfer recorded from a push notification, new account set up from source noti_tcb, outgoing transfer asking for a category" /></td>
+    <td><img src="docs/screenshots/noti-ios-shortcut-all-banks.png" alt="One iOS 27 Shortcut automation triggered by notifications from Techcombank, OCB OMNI or TPBank Mobile, posting JSON with bank_hint auto to /webhook/notification; the server URL and NOTI_SECRET are replaced by placeholders" /></td>
   </tr>
   <tr>
-    <td colspan="2"><img src="docs/screenshots/noti-iphone-push.png" width="60%" alt="The Techcombank push notification on the lock screen and the bot's Zalo alert for the same transaction" /></td>
+    <td valign="top"><img src="docs/screenshots/noti-telegram.png" alt="Telegram: incoming transfer recorded from a push notification, new account set up from source noti_tcb, outgoing transfer asking for a category" /></td>
+    <td valign="top"><img src="docs/screenshots/noti-iphone-push.png" alt="The Techcombank push notification on the lock screen and the bot's Zalo alert for the same transaction" /></td>
   </tr>
 </table>
 
@@ -655,11 +656,7 @@ For a bank SePay does not cover, or to drop the SePay fee altogether, your iPhon
 
    Send `title`, `subtitle` and `body` as separate keys, exactly as above. A Shortcut that joins title and body into one text block cannot be read for any bank.
 
-   **One Shortcut for every bank.** With `bank_hint` = `auto` the bot looks only at what the bank prints at a fixed place (Techcombank: a `+ VND …` / `- VND …` title and an `Account:` first line; OCB: a `D/M H:MM` date followed by `Tài khoản:`; TPBank: a `(TPBank):` first line), never at the transfer memo, which the sender writes. That only picks the parser, which still checks every line. A notification that fits no bank, or more than one, is never guessed: if it carries an amount it ends `parse_failed` and you get an alert. Switching from one Shortcut per bank to one for all records nothing twice, but turn the old per-bank Shortcuts off, or each notification is sent twice.
-
-   <img src="docs/screenshots/noti-ios-shortcut-all-banks.png" width="320" alt="One iOS 27 Shortcut automation triggered by notifications from Techcombank, OCB OMNI or TPBank Mobile, posting JSON with bank_hint auto to /webhook/notification; the server URL and NOTI_SECRET are replaced by placeholders" />
-
-   One automation, three bank apps in its trigger, `bank_hint` = `auto`. The server URL and the secret are replaced by placeholders here: never share yours.
+   **One Shortcut for every bank.** With `bank_hint` = `auto` the bot looks only at what the bank prints at a fixed place (Techcombank: a `+ VND …` / `- VND …` title and an `Account:` first line; OCB: a `D/M H:MM` date followed by `Tài khoản:`; TPBank: a `(TPBank):` first line), never at the transfer memo, which the sender writes. That only picks the parser, which still checks every line. A notification that fits no bank, or more than one, is never guessed: if it carries an amount it ends `parse_failed` and you get an alert. Switching from one Shortcut per bank to one for all records nothing twice, but turn the old per-bank Shortcuts off, or each notification is sent twice. A shared Shortcut for all three banks is shown under [Screenshots](#screenshots).
 
 4. Recommended: before that action, add an **If** that stops the Shortcut when the title or body contains `OTP`, `mã xác thực` or `mật khẩu`. The server drops OTP messages anyway, but this keeps them from leaving the phone at all.
 5. The first time it runs, iOS asks whether the Shortcut may connect to your domain. Choose **Always Allow**, or later runs silently fail to send.
