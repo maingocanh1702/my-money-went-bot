@@ -23,21 +23,34 @@ thật, xem README).
 4. **Mỗi tài khoản ngân hàng chỉ một thiết bị chuyển tiếp noti.** Nếu cùng tài khoản đó bạn cũng cài Shortcut iPhone
    (hoặc một điện thoại Android khác), tắt một trong hai: hai thiết bị cùng chuyển tiếp một noti tiền vào có thể ghi hai
    giao dịch (xem [README](README.md)).
-5. Lấy **package name** của app ngân hàng (ví dụ app Techcombank, app Cake):
+5. Lấy **package name** của app ngân hàng (ví dụ app Techcombank, OCB OMNI, TPBank Mobile):
    - Mở trang app trên Google Play bằng trình duyệt; phần sau `id=` trong URL là package name
      (dạng `vn.com.xxx.yyy`).
    - Hoặc dùng cách khác tuỳ máy (cần kiểm tra trên máy). Package name cũng cần ghi vào findings.
 
-## 2. Tạo một macro cho mỗi ngân hàng
+## 2. Tạo macro: một macro cho mọi ngân hàng, hoặc mỗi ngân hàng một macro
 
-Làm riêng một macro cho `tcb` và một macro cho `cake`. Như vậy `bank_hint` và `app_id` là chuỗi cố
-định, fixture tự phân theo ngân hàng và `_apps.json` (danh sách package name đã thấy, để bạn kiểm tra tay khi lập whitelist Android: ai có token cũng gửi được `app_id` bất kỳ, nên đừng dùng nó làm whitelist) tự có.
+Bot đã đọc được noti của **Techcombank (`tcb`), OCB (`ocb`) và TPBank (`tpb`)**. Có hai cách:
+
+- **Một macro cho mọi ngân hàng** (giống Shortcut iPhone dùng chung): trigger chọn app của cả ba ngân hàng,
+  `bank_hint` = `auto`, và bot tự nhận ra ngân hàng từ chính nội dung noti (xem "Một Shortcut cho mọi ngân
+  hàng" trong [README](README.md)). Vì một macro phục vụ nhiều app, đừng gõ cố định `app_id` thành package
+  của một app; để `"app_id":""` (trường này không bắt buộc).
+- **Mỗi ngân hàng một macro**, `bank_hint` gõ cố định (`tcb`, `ocb` hoặc `tpb`) và `app_id` là package name
+  của app đó. Cách này cho fixture tự phân theo ngân hàng và `_apps.json` (danh sách package name đã thấy, để
+  bạn kiểm tra tay khi lập whitelist Android: ai có token cũng gửi được `app_id` bất kỳ, nên đừng dùng nó làm
+  whitelist) tự có.
+
+Dùng một cách thôi: bật cả macro dùng chung lẫn macro riêng cho cùng một app thì mỗi noti bị gửi hai lần.
+
+**Chưa trỏ macro nào vào app Cake.** Parser noti của Cake chưa đọc gì cho tới khi có mẫu thật, nên noti Cake
+có số tiền sẽ thành `parse_failed`; giao dịch Cake vẫn đi đường email.
 
 ### Trigger: nhận thông báo
 
 - Loại trigger: **Thông báo → Nhận thông báo** (Notification Received).
-- Chọn ứng dụng: **chỉ app ngân hàng** của macro này. Không chọn "tất cả ứng dụng": chỉ noti ngân hàng
-  bạn chọn được phép rời khỏi điện thoại.
+- Chọn ứng dụng: **chỉ các app ngân hàng** của macro này (một app, hoặc cả ba app nếu dùng macro chung). Không
+  chọn "tất cả ứng dụng": chỉ noti ngân hàng bạn chọn được phép rời khỏi điện thoại.
 - Không đặt bộ lọc nội dung để bắt đủ mọi loại noti của app (cả không phải giao dịch, để biết bank
   đó gửi những gì).
 - Nếu trigger có ô **loại trừ văn bản** (kiểu "Text Excludes", tên cần kiểm tra trên máy), thêm các
@@ -55,10 +68,11 @@ Làm riêng một macro cho `tcb` và một macro cho `cake`. Như vậy `bank_h
 - Phương thức: `POST`
 - Loại nội dung (content type): `application/json`
 - Header (cặp khoá / giá trị): `Authorization` = `Bearer <NOTI_SECRET>`
-- Nội dung (content body), ví dụ cho macro Techcombank:
+- Nội dung (content body), ví dụ cho macro dùng chung (với macro riêng của một ngân hàng, đổi `auto` thành
+  `tcb` / `ocb` / `tpb` và điền package name vào `app_id`):
 
 ```json
-{"platform":"android","bank_hint":"tcb","app_id":"<package name của app>","title":"{not_title}","subtitle":"","body":"{notification}","posted_at":"<NĂM>-<THÁNG>-<NGÀY>T<GIỜ>:<PHÚT>:<GIÂY>+07:00","notif_key":"{not_id}","device_id":"macrodroid-1","client_version":"macrodroid"}
+{"platform":"android","bank_hint":"auto","app_id":"","title":"{not_title}","subtitle":"","body":"{notification}","posted_at":"<NĂM>-<THÁNG>-<NGÀY>T<GIỜ>:<PHÚT>:<GIÂY>+07:00","notif_key":"{not_id}","device_id":"macrodroid-1","client_version":"macrodroid"}
 ```
 
 - Nếu action có tuỳ chọn chặn các action tiếp theo cho tới khi request xong, chỉ cần bật khi bạn muốn
@@ -125,9 +139,9 @@ Với việc thu mẫu thì chấp nhận được một số noti rơi rụng, 
 ## 3. Chạy thử
 
 1. Bật macro. Chờ một noti thật từ app ngân hàng, hoặc làm một giao dịch nhỏ.
-2. Trong vòng vài giây, tab `Noti Inbox` có dòng mới với `platform = android`, đúng `bank_hint` và
-   `app_id`. Cột `status` là `captured` khi server ở chế độ `capture` (kèm note `capture_mode`), hoặc trạng thái cuối khi
-   server ở chế độ `process` (noti Techcombank thật: `recorded`, kèm một giao dịch trong sổ; xem bảng trong
+2. Trong vòng vài giây, tab `Noti Inbox` có dòng mới với `platform = android`, đúng `bank_hint` (`auto` với
+   macro dùng chung) và `app_id`. Cột `status` là `captured` khi server ở chế độ `capture` (kèm note `capture_mode`), hoặc trạng thái cuối khi
+   server ở chế độ `process` (noti thật của Techcombank, OCB hoặc TPBank: `recorded`, kèm một giao dịch trong sổ; xem bảng trong
    [README](README.md)).
 3. Không thấy dòng? Mở nhật ký của MacroDroid xem macro có chạy không, mã phản hồi bao nhiêu
    (`401` sai token, `400` JSON hỏng, `503` chưa đặt `NOTI_SECRET` hoặc nó ngắn hơn 32 ký tự), rồi đối

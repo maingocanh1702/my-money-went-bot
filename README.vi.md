@@ -178,6 +178,8 @@ Chi tiết từng tính năng.
 
 🤖 **Onboarding tài khoản thông minh** — lần đầu có giao dịch từ nguồn chưa map, bot hỏi. Wizard 3 bước: tên → loại (bank / debit / credit / cash) → xong (thẻ tín dụng hỏi thêm hạn mức, ngày sao kê, ngày đến hạn; thẻ debit không cần). Giao dịch sau tự route.
 
+🏦 **Mọi thông báo đều ghi tên tài khoản** — thông báo tiền vào, bảng chọn danh mục và thông báo tự phân loại theo keyword đều có dòng "🏦 <tên tài khoản>" trên Telegram và Zalo. `/accounts rename <slug> <tên mới>` đổi tên hiển thị đó; slug và lịch sử giữ nguyên.
+
 🔁 **Backfill lịch sử** — `/accounts assign <slug>` gán ngược các giao dịch cũ chưa map vào tài khoản vừa onboard, nên không mất gì giữa "webhook đầu tiên" và "xong wizard".
 
 ### Hiểu được số liệu
@@ -189,6 +191,8 @@ Chi tiết từng tính năng.
 🎯 **Budget allocation thông minh** — `/allocate` đặt cap hàng tháng theo category. Lần sau quay lại là *edit mode* — tap 1 bucket để đổi cap, không phải walk lại wizard.
 
 🧾 **Số dư và chuyển khoản** — dư nợ từng thẻ tín dụng, `/cc pay` ghi nhận trả thẻ, `/transfer` cho các khoản chuyển giữa tài khoản của chính bạn, tất cả trên một ledger append-only.
+
+🔁 **Tự nhận ra tiền chuyển giữa các tài khoản của bạn** — khi tiền rời một tài khoản đang theo dõi và đúng số tiền đó vào một tài khoản khác trong vòng 10 phút, bot ghép hai vế lại, không tính là chi tiêu hay thu nhập, và hiện nút Hoàn tác. Bot chỉ ghép khi mỗi bên có đúng một ứng viên, và không bao giờ đổi nhãn giao dịch bạn đã phân loại. Khi không chắc, bảng chọn danh mục có nút **🔁 Chuyển tiền giữa các tài khoản**: bấm vào là vế tiền ra được đánh dấu và ghép với vế tiền vào trong vòng 30 phút.
 
 ### Cashback thẻ tín dụng
 
@@ -214,7 +218,7 @@ API của Zalo Bot chỉ gửi được text thuần, không hơn — không inl
 
 **Nên Telegram là kênh nhận được nhiều nhất từ bot này, và là kênh nên chọn nếu bạn không nghiêng hẳn về bên nào.** Telegram cũng bắt buộc dù thế nào: `BOT_TOKEN`, `CHAT_ID` và `TELEGRAM_WEBHOOK_SECRET` là bắt buộc, thiếu là bot không khởi động — nên Zalo là thứ bạn bật **thêm**, không phải bật **thay**. Sau này có gì phong phú hơn text — biểu đồ chi tiêu, ảnh, file export — cũng chỉ về được Telegram, cho tới khi API Zalo đủ sức chở.
 
-🌐 **Song ngữ** — `/lang` đổi toàn bộ bot giữa Tiếng Việt và English.
+🌐 **Song ngữ** — `/lang` đổi toàn bộ bot giữa Tiếng Việt và English, và lựa chọn được giữ qua các lần restart và deploy. Dữ liệu trong Sheet, hậu tố `đ` và các từ bot đọc trong tin nhắn của bạn vẫn là tiếng Việt.
 
 🌍 **Mọi ngân hàng, VND-first** — hoạt động với bất kỳ bank nào SePay support, mọi app ngân hàng gửi noti đẩy, cộng bất kỳ ngân hàng nào bạn tự thêm parser email. Account ngoại tệ (HKD, USD, ...) được track riêng theo account, không lẫn vào tổng VND cũng như daily cap.
 
@@ -453,6 +457,8 @@ Nội dung wiki được version trong repo ở `docs/wiki/` — sửa ở đó 
 | `MCC Map` | Map keyword → mã MCC |
 | `Processed Refs` | Sổ claim idempotency — mỗi định danh giao dịch một dòng |
 | `Archive` | Dòng đã chuyển ra khỏi sheet đang dùng |
+| `Noti Inbox` | Noti đẩy của app ngân hàng đúng như lúc nhận (dãy số dài bị cắt còn 4 số cuối, bỏ OTP), kèm trạng thái; dòng cũ hơn `NOTI_INBOX_RETENTION_DAYS` bị xoá hằng ngày |
+| `Email Unparsed` | Email ngân hàng trông như giao dịch nhưng không parser nào đọc được, được lưu lại sau 5 lần thử hoặc 30 phút để thôi bị gửi lại |
 | `Excluded Events` | Mọi sự kiện bị loại, kèm lý do |
 
 ### Bước 3 — Setup SePay
@@ -490,6 +496,9 @@ cp .env.example .env
 | `EMAIL_TX_MAX_AGE_MINUTES` | `10080` | Tương tự, cho đường email — Gmail poll làm trễ thêm. |
 | `SEPAY_LEGACY_REF_LOOKUP` | `true` | Cứ để bật. Tắt sau khi đã qua cửa sổ retry của SePay kể từ lần deploy nâng cấp định danh. |
 | `ZALO_TEXT_LIMIT` | `2000` | Zalo cắt tin nhắn dài khác với tài liệu. |
+| `NOTI_SECRET` | trống | Bạn dùng đường noti đẩy. Tối thiểu 32 ký tự (`openssl rand -hex 32`); để trống hoặc ngắn hơn thì `/webhook/notification` trả 503, phần còn lại của bot vẫn chạy bình thường. |
+| `NOTI_MODE` | `process` | Đặt `capture` trong mấy ngày đầu dùng noti đẩy: noti chỉ được lưu vào `Noti Inbox`, chưa ghi giao dịch nào. |
+| `NOTI_INBOX_RETENTION_DAYS` | `30` | Số ngày nội dung noti thô được giữ trong `Noti Inbox`. |
 
 
 **Railway** (khuyến nghị):
@@ -642,6 +651,10 @@ Với ngân hàng SePay chưa hỗ trợ, hoặc để khỏi trả phí SePay, 
 
    **Một Shortcut cho mọi ngân hàng.** Với `bank_hint` = `auto`, bot chỉ nhìn những gì ngân hàng in ở chỗ cố định (Techcombank: tiêu đề `+ VND …` / `- VND …` và dòng đầu `Account:`; OCB: ngày giờ `D/M H:MM` rồi tới `Tài khoản:`; TPBank: dòng đầu `(TPBank):`), không bao giờ nhìn nội dung chuyển khoản do người gửi tự viết. Việc này chỉ chọn parser; parser vẫn kiểm từng dòng. Noti không khớp ngân hàng nào, hoặc khớp hơn một, thì bot không đoán: nếu có số tiền, noti thành `parse_failed` và bạn nhận cảnh báo. Chuyển từ Shortcut từng ngân hàng sang Shortcut dùng chung không ghi trùng giao dịch nào, nhưng nhớ tắt các Shortcut cũ, nếu không mỗi noti bị gửi hai lần.
 
+   <img src="docs/screenshots/noti-ios-shortcut-all-banks.png" width="320" alt="Một automation Shortcut iOS 27 chạy khi có noti từ Techcombank, OCB OMNI hoặc TPBank Mobile, POST JSON với bank_hint auto tới /webhook/notification; URL server và NOTI_SECRET đã được thay bằng chữ giữ chỗ" />
+
+   Một automation, trigger gồm ba app ngân hàng, `bank_hint` = `auto`. URL server và secret trong ảnh đã được thay bằng chữ giữ chỗ: đừng bao giờ chia sẻ bản thật của bạn.
+
 4. Nên làm: trước action đó, thêm một **Nếu (If)** để dừng Shortcut khi tiêu đề hoặc nội dung chứa `OTP`, `mã xác thực` hoặc `mật khẩu`. Server vẫn bỏ noti OTP, nhưng cách này giữ chúng không rời khỏi điện thoại.
 5. Lần chạy đầu iOS sẽ hỏi Shortcut có được kết nối tới domain của bạn không. Chọn **Luôn cho phép**, nếu không các lần sau sẽ chạy mà không gửi được.
 
@@ -659,7 +672,7 @@ Với ngân hàng SePay chưa hỗ trợ, hoặc để khỏi trả phí SePay, 
 |---|---|
 | `/today` | Chi tiêu hôm nay vs daily cap (bucket Daily Spending). |
 | `/report [period]` | Báo cáo tổng. Inline button cho tuần/tháng/quý/năm × lens account/category. |
-| `/accounts` | List account đã setup. `/accounts add` mở wizard. `/accounts assign <slug>` bulk-tag tx lịch sử. |
+| `/accounts` | List account đã setup. `/accounts add` mở wizard. `/accounts assign <slug>` bulk-tag tx lịch sử. `/accounts rename <slug> <tên mới>` đổi tên hiển thị. |
 | `/manage` | Thêm / rename / xóa categories. Edit-amount per bucket. |
 | `/keywords` | Quản lý rules auto-categorize. |
 | `/allocate` | Sửa budget. Lần đầu = wizard, sau đó = edit-mode per bucket. |
@@ -669,12 +682,12 @@ Với ngân hàng SePay chưa hỗ trợ, hoặc để khỏi trả phí SePay, 
 | `/cashback setup [cc]` | Wizard tạo rule cashback từ đầu cho thẻ chưa có template. |
 | `/cashback export [cc]` | Xuất config của thẻ ra YAML template. |
 | `/cashback savetemplate [cc]` | Lưu config hiện tại thành template dùng lại được. |
-| `/transfer <số tiền> <from> <to>` | Ghi nhận chuyển tiền nội bộ giữa các account. |
+| `/transfer <số tiền> <from> <to>` | Ghi nhận chuyển tiền nội bộ giữa các account. Thường không cần: tiền chuyển giữa hai account đang theo dõi được ghép tự động, hoặc bằng nút 🔁 trong bảng chọn danh mục. |
 | `/cc pay <số tiền> [bank] <cc>` | Ghi nhận trả thẻ tín dụng. |
 | `/recat [row]` | Phân loại lại giao dịch cũ. Không có tham số → chọn từ 8 giao dịch gần nhất; `/recat <row>` nhắm thẳng số dòng. |
 | `/cancel_tx [row]` | Huỷ một giao dịch cũ: hoàn lại hạn mức và thu hồi cashback đã ghi. Không tham số → chọn từ 3 giao dịch gần nhất, lật ngược tới 30 ngày. Khôi phục lại được. |
 | `/pending` | Phân loại các giao dịch bị xếp hàng khi bạn đang dở thao tác khác. |
-| `/lang` | Đổi ngôn ngữ bot (vi/en). |
+| `/lang` | Đổi ngôn ngữ bot (vi/en). Lựa chọn được giữ qua các lần restart. |
 | `/cancel` | Hủy flow nhiều bước đang làm dở. |
 | `/help` | Danh sách lệnh. |
 
@@ -785,7 +798,9 @@ Không bao giờ commit lên GitHub — `.gitignore` đã block sẵn.
 | `CRON_SECRET` | `/trigger/*` | App không khởi động |
 | `EMAIL_SECRET` | `/webhook/email` | App không khởi động |
 
-Với `TELEGRAM_WEBHOOK_SECRET`, đăng ký lại webhook với cùng giá trị (`setWebhook` + `secret_token` — xem `.env.example`). Với `CRON_SECRET`, thêm `?secret=<value>` vào URL trong `crontab.txt`. Giữ Cloudflare (hoặc WAF) trước Railway app như một lớp bảo vệ mạng bổ sung.
+`NOTI_SECRET` bảo vệ `/webhook/notification`, đường noti đẩy. Biến này không bắt buộc và đóng an toàn theo kiểu khác: để trống hoặc ngắn hơn 32 ký tự thì endpoint đó trả 503, mọi thứ khác vẫn chạy.
+
+Với `TELEGRAM_WEBHOOK_SECRET`, đăng ký lại webhook với cùng giá trị (`setWebhook` + `secret_token` — xem `.env.example`). Với `CRON_SECRET`, gửi bằng header `Authorization: Bearer <value>`, như `crontab.txt` và `.github/workflows/cron.yml` đang làm (`?secret=<value>` vẫn chạy, nhưng query string sẽ nằm trong access log). Giữ Cloudflare (hoặc WAF) trước Railway app như một lớp bảo vệ mạng bổ sung.
 
 **3. Dùng SSH key, không dùng password.** Nếu deploy VPS, password SSH có thể brute-force:
 
@@ -839,8 +854,10 @@ Cố tình để ngoài scope (hiện tại):
 - 💬 **Bot Facebook Messenger** — cùng UX với Telegram, thêm 1 front-end.
 - 🎮 **Bot Discord** — cho user dùng Discord thay vì Telegram.
 
-Đã ship từ roadmap cũ: credit card + cashback, `/transfer` manual, email
-ingestion cho ngân hàng ngoài SePay, account ngoại tệ, và kênh Zalo.
+Đã ship từ roadmap cũ: credit card + cashback, `/transfer` manual và tự ghép
+tiền chuyển giữa các tài khoản của bạn, email ingestion cho ngân hàng ngoài
+SePay, noti đẩy của app ngân hàng (Shortcut iOS 27, một Shortcut cho mọi ngân
+hàng), account ngoại tệ, giao diện tiếng Anh đầy đủ, và kênh Zalo.
 
 ---
 

@@ -14,8 +14,9 @@ the [README](README.md) and the
 ## 1. The one-sentence version
 
 The bot is **a single FastAPI application** (one process, one user) that
-receives webhooks from **SePay** (bank accounts) and **Google Apps Script**
-(card notification emails), writes each transaction as one row in **your own
+receives webhooks from **SePay** (bank accounts), **Google Apps Script**
+(card notification emails) and **your phone** (bank-app push notifications,
+forwarded by an iOS Shortcut or an Android listener), writes each transaction as one row in **your own
 Google Sheet**, and asks for or receives its category over **Telegram** (and
 optionally **Zalo**). There is no database: the Google Sheet is the whole
 backend.
@@ -25,6 +26,7 @@ flowchart LR
     subgraph Transaction sources
       SP[🏦 SePay<br/>bank account webhook]
       GM[📧 Gmail + Apps Script<br/>card swipe emails]
+      PH[📱 iOS Shortcut / Android<br/>bank-app push notifications]
     end
     subgraph Chat channels
       TG[Telegram]
@@ -34,6 +36,7 @@ flowchart LR
 
     SP -->|POST /webhook| APP
     GM -->|POST /webhook/email| APP
+    PH -->|POST /webhook/notification| APP
     TG <-->|POST /webhook<br/>+ Bot API| APP
     ZL <-->|POST /zalo/webhook<br/>+ Bot API| APP
     GH -->|POST /trigger/*| APP
@@ -73,9 +76,19 @@ handlers/
   sepay.py              ★ Transaction pipeline: authenticate → filter → dedup →
                         resolve account → write sheet → cashback → categorize.
   email_parser.py       Bank email → SePay-shaped payload (public repo: Cake only).
+  email_unparsed.py     A bank email no parser reads: a few retries, then the Email Unparsed tab + one alert.
+  noti_ingest.py        POST /webhook/notification: auth, rate limit, validation, OTP screen,
+                        masked raw row to Noti Inbox before anything else.
+  noti_process.py       Process mode: one stored notification → the same pipeline as SePay/email.
+  noti_parser.py        Routes a push to its bank (bank_hint, or recognised from the text when "auto")
+                        and parses it; noti_parser_tcb/ocb/tpb.py are the per-bank parsers.
+  noti_payload.py       Payload validation, OTP detection, masking of long digit runs.
+  noti_alerts.py        Owner alerts for notifications and emails nobody could read.
+  noti_inbox_maintenance.py, noti_reprocess.py   Inbox retention; re-run stored rows through the pipeline.
   account_resolver.py   Which account/card a transaction belongs to (source_key).
   accounts.py           /accounts, new-account onboarding wizard, history backfill.
   transaction.py        Category picker (parent → sub), finalize, ledger write, keyword learning.
+  own_transfer.py       Moves between your own accounts: automatic pairing, the 🔁 button, undo.
   keywords.py           /keywords — auto-categorize rules.
   allocation.py         /allocate — monthly budget per category.
   manage.py             /manage — add/edit/delete categories, daily cap.
@@ -92,11 +105,12 @@ card_templates/         YAML card definitions (cake_freedom, example_visa) + sch
 google_apps_script.js   Runs in Google Apps Script: scans Gmail every minute, posts emails to the bot.
 storage/                PostgreSQL connection (strict TLS) — NOT used yet, see §10.
 scripts/                Operational tools: webhook simulator, personal-data guard,
-                        parity check against the private repo, cashback reconcile, Zalo chat id lookup.
-tests/unit/             ~550 tests, run without network access.
+                        parity check against the private repo, cashback reconcile, Zalo chat id lookup,
+                        Noti Inbox reprocess / reconcile / masking / fixture export.
+tests/unit/             ~1,300 tests, run without network access.
 ```
 
-The two largest files are `main.py` (~3,800 lines) and `sheets.py` (~3,900
+The two largest files are `main.py` (~3,800 lines) and `sheets.py` (~4,400
 lines). If you read only three files to understand the bot, read
 `handlers/sepay.py`, `sheets.py` and `main.py`, in that order.
 
@@ -111,8 +125,9 @@ All of them live in `main.py`. FastAPI's generated docs are turned off
 |---|---|---|---|
 | `POST /webhook` | Telegram **and** SePay (same URL) | Telegram: header `X-Telegram-Bot-Api-Secret-Token` = `TELEGRAM_WEBHOOK_SECRET`. SePay: header `Authorization: Apikey <SEPAY_SECRET>` | Has `update_id` → Telegram, answer 200 at once and process in the background. Otherwise → SePay, **finish processing before answering** |
 | `POST /webhook/email` | Google Apps Script | `secret` in the body = `EMAIL_SECRET` | Parse the email → same pipeline as SePay |
+| `POST /webhook/notification` | iOS Shortcut / Android listener on your phone | `Authorization: Bearer <NOTI_SECRET>` (unset or under 32 characters → 503, endpoint off) | Store the masked raw row in `Noti Inbox` first, then (`NOTI_MODE=process`) parse it → same pipeline as SePay. 200 for every outcome, 503 to send it again |
 | `POST /zalo/webhook` | Zalo Bot Platform | header `X-Bot-Api-Secret-Token` = `ZALO_SECRET_TOKEN` | Only when `ZALO_ENABLED`; processed in the background |
-| `POST /trigger/weekly`, `/monthly-report`, `/monthly-allocation`, `/auto-alloc-fallback`, `/daily-recap` | GitHub Actions / crontab | `Authorization: Bearer <CRON_SECRET>` (or `?secret=`) | Run the job in the background, answer 200 at once |
+| `POST /trigger/weekly`, `/monthly-report`, `/monthly-allocation`, `/auto-alloc-fallback`, `/daily-recap`, `/noti-inbox-maintenance`, `/noti-reprocess` | GitHub Actions / crontab | `Authorization: Bearer <CRON_SECRET>` (or `?secret=`) | Run the job in the background, answer 200 at once |
 | `GET /healthz`, `GET /` | Railway healthcheck | — | Return OK |
 
 Secrets are always compared with `hmac.compare_digest` (no timing attacks).
@@ -130,7 +145,8 @@ retries forever.
 ## 4. The life of a transaction (main flow)
 
 This is the most important part. The central function is
-`handlers/sepay.py::_handle_transaction`, shared by SePay and email alike.
+`handlers/sepay.py::_handle_transaction`, shared by SePay, email and push
+notifications alike.
 
 ```mermaid
 flowchart TD
@@ -141,7 +157,7 @@ flowchart TD
     D -->|yes| E1[Write to Excluded Events, stop]
     D -->|no| F{Cancellation email?}
     F -->|yes| G[Reverse the original row<br/>cancel_tx]
-    F -->|no| H{Cross-source duplicate?<br/>SePay ↔ email}
+    F -->|no| H{Cross-source duplicate?<br/>SePay ↔ email ↔ push}
     H -->|yes| E2[Write Excluded Events<br/>cross_source_duplicate]
     H -->|no| I[resolve_account<br/>→ account_id / source_key]
     I --> J{Claim ref_code<br/>tx_exists}
@@ -164,7 +180,7 @@ flowchart TD
     U -->|yes| V[Offer the onboarding wizard]
 ```
 
-### 4.1 Two sources, one shape
+### 4.1 Three sources, one shape
 
 - **SePay** watches linked bank accounts and POSTs JSON for each transaction
   (`transferAmount`, `transferType` in/out, `content`, `accountNumber`, `id`…).
@@ -181,7 +197,21 @@ flowchart TD
   identical. Adding a bank = adding its sender to `BANK_SENDERS` + writing a
   `_parse_<bank>` function (see `_parse_cake`). An email that "looks like a
   transaction" but fails to parse returns 503, so a change in the bank's
-  template does not lose transactions.
+  template does not lose transactions. That retry is bounded
+  (`handlers/email_unparsed.py`): after 5 attempts or 30 minutes the email is
+  saved, long digit runs cut to the last 4, to the `Email Unparsed` tab, the
+  owner gets one alert per bank per hour, and only then is it acknowledged.
+- **Bank-app push notifications**: an iOS 27 Shortcut (or an Android
+  notification listener) posts each notification to `/webhook/notification`.
+  The phone cannot re-read an old notification, so the raw row is written to
+  `Noti Inbox` (OTPs dropped, every run of 8+ digits cut to its last 4)
+  **before** anything is parsed. `handlers/noti_parser.py` picks the parser
+  from `bank_hint`, or, with `bank_hint` = `auto` (or blank), from what the
+  bank prints at a fixed place in the push, never from the memo; no match or
+  more than one routes nowhere, and a transaction-shaped push then ends
+  `parse_failed` with an alert instead of a guess. Techcombank, OCB and TPBank
+  have parsers; Cake's is a stub until real samples exist. The parser returns
+  the same SePay-shaped payload with `_source = "noti_<bank>"`.
 
 ### 4.2 Transaction identity (`ref_code`)
 
@@ -282,6 +312,15 @@ cashback refer to them by row number.
      another flow (typing a budget, picking the previous transaction's
      category…), the transaction is **queued** in `pending_tx_queue` instead of
      breaking that flow; `/pending` brings it back later.
+- **Own-account moves** (`handlers/own_transfer.py`): after the write, an
+  outgoing row and an incoming row with the same amount and currency on two
+  different tracked accounts, within 10 minutes, are paired automatically as a
+  transfer (neither counts as spending or income) and an Undo button is shown.
+  Only when exactly one candidate fits on both sides, and never for an outgoing
+  row that is already categorized. Otherwise the category picker offers a
+  **🔁 Chuyển tiền giữa các tài khoản** button, which pairs within 30 minutes.
+- Every notice (income, picker, keyword auto-categorize) names the account it
+  belongs to ("🏦 <account name>").
 - Finally, if the source isn't linked to an account → offer onboarding.
 
 ### 4.8 Categorizing and finalizing (`handlers/transaction.py`)
@@ -391,6 +430,8 @@ header on first use (`_ensure_*_tab`).
 | `Bot State` | Conversation state JSON per key |
 | `Processed Refs` | `ref_code` claim ledger (processing / committed / failed), kept 7 days |
 | `Excluded Events` | Transactions deliberately not written, and why |
+| `Noti Inbox` | Every push notification as received (masked, OTPs dropped) and its outcome (`captured`, `recorded`, `duplicate`, `parse_failed`…); rows older than `NOTI_INBOX_RETENTION_DAYS` (30) are deleted daily |
+| `Email Unparsed` | Bank emails that looked like a transaction but no parser could read, after the retries ran out |
 | `Cashback Rules`, `Cashback Tx Tiers`, `Cashback Card Config` | Cashback configuration |
 | `Cashback Ledger` | One cashback line per card transaction (0đ lines included, with a reason) |
 | `MCC Map` (+ MCC exclusion tab) | Description pattern → MCC code |
@@ -416,6 +457,8 @@ Railway deployment; `crontab.txt` is the equivalent for a VPS. Times are in UTC
 | 20:00 Sunday | `/trigger/weekly` | Weekly summary |
 | 21:00 on the 28th–31st | `/trigger/monthly-report` | Monthly report (the handler checks it is really the last day) |
 | (optional) 23:00 | `/trigger/daily-recap` | End-of-day recap, skips itself when no daily cap is set |
+| 02:30 daily | `/trigger/noti-inbox-maintenance` | Deletes `Noti Inbox` rows older than `NOTI_INBOX_RETENTION_DAYS` |
+| (manual) | `/trigger/noti-reprocess` | Runs stored `Noti Inbox` rows through the pipeline again (dry run by default; `scripts/noti_reprocess.py` calls it) |
 
 The workflow skips itself while `BOT_URL` is still the placeholder, so an
 unconfigured fork doesn't go red.
@@ -428,7 +471,9 @@ unconfigured fork doesn't go red.
   `BOT_TOKEN`, `CHAT_ID`, `SHEET_ID`, `GOOGLE_CREDS_JSON` (or `GOOGLE_CREDS`),
   `SEPAY_SECRET`, `TELEGRAM_WEBHOOK_SECRET`, `EMAIL_SECRET`, `CRON_SECRET`;
   plus `ZALO_BOT_TOKEN`, `ZALO_CHAT_ID`, `ZALO_SECRET_TOKEN` when `ZALO_ENABLED`.
-  A missing one → the app **refuses to start** (the Google credentials are also
+  `NOTI_SECRET` is deliberately not required: without it (or under 32
+  characters) only `/webhook/notification` is off.
+  A missing required one → the app **refuses to start** (the Google credentials are also
   test-parsed at startup). Test mode is detected by a `BOT_TOKEN` starting with
   `test:`.
 - **Owner only**: every Telegram/Zalo update from a chat other than
@@ -462,7 +507,8 @@ Deliberate differences, listed in `scripts/check_parity.sh`:
 
 - The private edition parses email from the banks its owner uses (Techcombank,
   Hang Seng) and has a `techcombank_visa.yaml` card template; the public edition
-  has only Cake as the worked example and `example_visa.yaml`.
+  has only Cake as the worked example and `example_visa.yaml`. The
+  push-notification parsers (Techcombank, OCB, TPBank) are the same in both.
 - `google_apps_script.js` in the public edition uses placeholders.
 - The public edition additionally has `storage/postgres_connection.py`, the
   privacy-guard test and the Postgres variables in `.env.example`.
@@ -503,10 +549,11 @@ You will meet these rules again and again; keep them when you change things:
 | To… | Change |
 |---|---|
 | Read a new bank's emails | `handlers/email_parser.py` (`BANK_SENDERS`, `_parse_<bank>`) + `BANK_SENDERS` in `google_apps_script.js` |
+| Read a new bank's push notifications | A `handlers/noti_parser_<bank>.py`, registered in `_PARSERS` and, so `auto` can recognise it, `_FINGERPRINTS` in `handlers/noti_parser.py`; write it against real, anonymised samples (`scripts/noti_anonymise.py`), never a guessed format |
 | Add a cashback card | A `card_templates/<card>.yaml` file, checked with `card_templates/validate.py` |
 | Add a command | A handler in `handlers/`, wired into `_handle_command` (Telegram) and `_handle_zalo_text` (Zalo) in `main.py`, plus an entry in `set_my_commands` |
 | Add a transaction column | Only at the end (after column V) in `append_transaction` |
-| Add user-facing text | `i18n/vi.py` and `i18n/en.py`, used through `t("key")` |
+| Add user-facing text | `i18n/vi*.py` and `i18n/en*.py`, used through `t("key")`; a test fails if a key is missing or an English string contains Vietnamese |
 | Try a webhook without a bank | `scripts/sim_webhook.py` |
 
 Run the tests: `pip install -r requirements-dev.txt && pytest tests/unit/ -q`.

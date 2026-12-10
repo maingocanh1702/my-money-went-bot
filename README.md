@@ -178,6 +178,8 @@ The full feature breakdown.
 
 🤖 **Smart account onboarding** — the first time a transaction arrives from an unmapped source, the bot asks. Three-step wizard: name → type (bank / debit / credit / cash) → done (a credit card also asks for limit, statement day and due day; a debit card doesn't need any of them). Later transactions from that source route themselves.
 
+🏦 **Every notice names its account** — the income notice, the category picker and the keyword auto-categorize notice carry a "🏦 <account name>" line on Telegram and Zalo. `/accounts rename <slug> <new name>` changes that display name; the slug and its history stay the same.
+
 🔁 **Historical backfill** — `/accounts assign <slug>` retroactively links unmapped past transactions to a newly-onboarded account, so nothing is lost between "first webhook" and "wizard complete".
 
 ### Making sense of it
@@ -189,6 +191,8 @@ The full feature breakdown.
 🎯 **Smart budget allocation** — `/allocate` sets monthly caps per category. After setup, it returns in *edit mode* — tap one bucket to change its limit, no re-walking the full wizard.
 
 🧾 **Balances and transfers** — outstanding balance per credit card, `/cc pay` to record a payment, `/transfer` for moves between your own accounts, all on an append-only ledger.
+
+🔁 **Moves between your own accounts, detected** — when money leaves one tracked account and the same amount arrives on another within 10 minutes, the bot pairs the two legs, keeps them out of spending and income, and shows an Undo button. It pairs only when exactly one candidate fits on both sides and never relabels a transaction you already categorized. When it cannot be sure, the category picker has a **🔁 Chuyển tiền giữa các tài khoản** button that flags the outgoing leg and pairs it with the incoming one within 30 minutes.
 
 ### Credit-card cashback
 
@@ -214,7 +218,7 @@ Zalo Bot's API sends plain text and nothing else — no inline keyboards, no mes
 
 **So Telegram is the channel that gets the best of this bot, and the one to pick if you have no strong preference.** It is also required either way: `BOT_TOKEN`, `CHAT_ID` and `TELEGRAM_WEBHOOK_SECRET` are mandatory and the bot will not start without them, so Zalo is something you turn on *in addition*, not instead. Anything richer than text that comes later — a spending chart, an image, a document export — can only land on Telegram until Zalo's API grows the ability to carry it.
 
-🌐 **Bilingual UI** — `/lang` switches the whole bot between Vietnamese and English.
+🌐 **Bilingual UI** — `/lang` switches the whole bot between Vietnamese and English, and the choice survives restarts and deploys. Sheet values, the `đ` suffix and the words the bot reads in your input stay Vietnamese.
 
 🌍 **Any bank, VND-first** — works with anything SePay supports, any bank app that sends push notifications, plus any bank you add an email parser for. A foreign-currency account (HKD, USD, ...) is tracked per-account without polluting VND totals or the daily cap.
 
@@ -458,6 +462,8 @@ The wiki pages are versioned in this repo under `docs/wiki/` — edit them there
 | `MCC Map` | Keyword → MCC code mapping |
 | `Processed Refs` | Durable idempotency claims — one row per transaction identity |
 | `Archive` | Rows moved out of the working sheet |
+| `Noti Inbox` | Bank-app push notifications as received (long digit runs cut to the last 4, OTPs dropped), with their status; rows older than `NOTI_INBOX_RETENTION_DAYS` are deleted daily |
+| `Email Unparsed` | Bank emails that look like a transaction but match no parser, saved after 5 attempts or 30 minutes so they stop being retried |
 | `Excluded Events` | Every event the bot declined, with the reason why |
 
 ### Step 3 — Set up SePay
@@ -496,6 +502,9 @@ ones most people eventually touch:
 | `EMAIL_TX_MAX_AGE_MINUTES` | `10080` | Same, for the e-mail path, where Gmail polling adds delay. |
 | `SEPAY_LEGACY_REF_LOOKUP` | `true` | Leave on. Turn off once SePay's retry window has passed since the identity upgrade deployed. |
 | `ZALO_TEXT_LIMIT` | `2000` | Zalo truncates long messages differently than documented. |
+| `NOTI_SECRET` | unset | You use the push-notification path. At least 32 characters (`openssl rand -hex 32`); unset or shorter, `/webhook/notification` answers 503 and the rest of the bot runs normally. |
+| `NOTI_MODE` | `process` | Set `capture` for the first days of the push path: notifications are only stored in `Noti Inbox`, nothing is recorded. |
+| `NOTI_INBOX_RETENTION_DAYS` | `30` | How long raw notification text stays in `Noti Inbox`. |
 
 
 **Railway** (recommended):
@@ -648,6 +657,10 @@ For a bank SePay does not cover, or to drop the SePay fee altogether, your iPhon
 
    **One Shortcut for every bank.** With `bank_hint` = `auto` the bot looks only at what the bank prints at a fixed place (Techcombank: a `+ VND …` / `- VND …` title and an `Account:` first line; OCB: a `D/M H:MM` date followed by `Tài khoản:`; TPBank: a `(TPBank):` first line), never at the transfer memo, which the sender writes. That only picks the parser, which still checks every line. A notification that fits no bank, or more than one, is never guessed: if it carries an amount it ends `parse_failed` and you get an alert. Switching from one Shortcut per bank to one for all records nothing twice, but turn the old per-bank Shortcuts off, or each notification is sent twice.
 
+   <img src="docs/screenshots/noti-ios-shortcut-all-banks.png" width="320" alt="One iOS 27 Shortcut automation triggered by notifications from Techcombank, OCB OMNI or TPBank Mobile, posting JSON with bank_hint auto to /webhook/notification; the server URL and NOTI_SECRET are replaced by placeholders" />
+
+   One automation, three bank apps in its trigger, `bank_hint` = `auto`. The server URL and the secret are replaced by placeholders here: never share yours.
+
 4. Recommended: before that action, add an **If** that stops the Shortcut when the title or body contains `OTP`, `mã xác thực` or `mật khẩu`. The server drops OTP messages anyway, but this keeps them from leaving the phone at all.
 5. The first time it runs, iOS asks whether the Shortcut may connect to your domain. Choose **Always Allow**, or later runs silently fail to send.
 
@@ -665,7 +678,7 @@ For a bank SePay does not cover, or to drop the SePay fee altogether, your iPhon
 |---|---|
 | `/today` | Today's spending vs daily cap (Daily Spending bucket). |
 | `/report [period]` | Full spending report. Inline buttons for week/month/quarter/year × account/category lens. |
-| `/accounts` | List configured accounts. `/accounts add` opens the wizard. `/accounts assign <slug>` bulk-tags historical txs. |
+| `/accounts` | List configured accounts. `/accounts add` opens the wizard. `/accounts assign <slug>` bulk-tags historical txs. `/accounts rename <slug> <new name>` changes the display name. |
 | `/manage` | Add / rename / delete categories. Per-bucket edit-amount. |
 | `/keywords` | Manage auto-categorize rules. |
 | `/allocate` | Edit budget. Wizard on first run, per-bucket edit-mode after. |
@@ -675,12 +688,12 @@ For a bank SePay does not cover, or to drop the SePay fee altogether, your iPhon
 | `/cashback setup [cc]` | Wizard to create custom cashback rules from scratch. |
 | `/cashback export [cc]` | Export card config as YAML template. |
 | `/cashback savetemplate [cc]` | Save current config as a reusable template. |
-| `/transfer <amount> <from> <to>` | Record an internal transfer between tracked accounts. |
+| `/transfer <amount> <from> <to>` | Record an internal transfer between tracked accounts. Usually not needed: a move between two tracked accounts is paired automatically, or with the 🔁 button in the category picker. |
 | `/cc pay <amount> [bank] <cc>` | Record a credit-card payment. |
 | `/recat [row]` | Re-categorize a past transaction. No argument → pick from the 8 most recent; `/recat <row>` targets a sheet row directly. |
 | `/cancel_tx [row]` | Cancel a past transaction: gives the credit limit back and claws the cashback back. No argument → pick from the 3 most recent, page back up to 30 days. Reversible. |
 | `/pending` | Categorize transactions queued while you were mid-flow. |
-| `/lang` | Switch bot language (vi/en). |
+| `/lang` | Switch bot language (vi/en). The choice is kept across restarts. |
 | `/cancel` | Abort the current multi-step flow. |
 | `/help` | Command list. |
 
@@ -791,7 +804,9 @@ Never commit either to GitHub — `.gitignore` already blocks them.
 | `CRON_SECRET` | `/trigger/*` | App will not start |
 | `EMAIL_SECRET` | `/webhook/email` | App will not start |
 
-For `TELEGRAM_WEBHOOK_SECRET`, re-register the webhook with the same value (`setWebhook` + `secret_token` — see `.env.example`). For `CRON_SECRET`, append `?secret=<value>` to the URLs in `crontab.txt`. Keep a WAF such as Cloudflare in front of your Railway app as an additional network layer.
+`NOTI_SECRET` protects `/webhook/notification`, the push-notification path. It is optional and fails closed instead: unset or shorter than 32 characters, that endpoint answers 503 and everything else keeps running.
+
+For `TELEGRAM_WEBHOOK_SECRET`, re-register the webhook with the same value (`setWebhook` + `secret_token` — see `.env.example`). For `CRON_SECRET`, send it as an `Authorization: Bearer <value>` header, as `crontab.txt` and `.github/workflows/cron.yml` do (`?secret=<value>` still works, but a query string ends up in access logs). Keep a WAF such as Cloudflare in front of your Railway app as an additional network layer.
 
 **3. Use SSH keys, not passwords.** If you VPS-deploy, password SSH is brute-forceable:
 
@@ -845,9 +860,10 @@ Intentionally out of scope for now:
 - 💬 **Facebook Messenger bot** — same UX as Telegram, another front-end.
 - 🎮 **Discord bot** — for users who live in Discord, not Telegram.
 
-Shipped from the original roadmap: credit cards + cashback, manual `/transfer`,
-email ingestion for banks outside SePay, multi-currency accounts, and a Zalo
-channel.
+Shipped from the original roadmap: credit cards + cashback, manual `/transfer`
+and automatic pairing of moves between your own accounts, email ingestion for
+banks outside SePay, bank-app push notifications (iOS 27 Shortcut, one for every
+bank), multi-currency accounts, a full English UI, and a Zalo channel.
 
 ---
 

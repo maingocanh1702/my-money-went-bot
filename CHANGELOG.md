@@ -293,6 +293,17 @@ Owner guides are in `docs/noti/` (Vietnamese). New settings: `NOTI_SECRET`,
   report skips, and nobody is told about.
 
 ### Changed
+- **The docs and the wiki caught up with the push-notification path and the
+  features since.** ARCHITECTURE (EN/VI), SECURITY, QUICK_INTRO, AI_SETUP, the
+  docs index, the MacroDroid guide and every wiki page now cover the free iOS
+  Shortcut path (one Shortcut for Techcombank, OCB and TPBank, `NOTI_SECRET`,
+  `Noti Inbox`), the `Email Unparsed` tab, automatic own-account transfers and
+  the 🔁 button, `/accounts rename`, the account line on every notice and the
+  full English UI. They no longer present SePay as required or the bot as
+  Vietnamese-banks-only. The MacroDroid guide stops telling you to point a
+  macro at Cake, whose notification parser reads nothing yet. The README and
+  the Shortcut guides show a shared Shortcut for all three banks, with the
+  server URL and the secret replaced by placeholders.
 - CI pins Python through `.python-version` rather than repeating `3.11` in the
   workflow, and the GitHub Actions are pinned to commit SHAs — which
   `dependabot.yml` had claimed for a while without it being true. `ruff` is in

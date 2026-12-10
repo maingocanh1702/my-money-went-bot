@@ -80,6 +80,8 @@ Cả hai đọc **theo dòng cố định**, không tìm kiếm trong nội dung
 
 ### Một Shortcut cho mọi ngân hàng (`bank_hint` = `auto`)
 
+<img src="../screenshots/noti-ios-shortcut-all-banks.png" width="320" alt="Automation Shortcut iOS 27: trigger là noti từ Techcombank, OCB OMNI hoặc TPBank Mobile, POST JSON với bank_hint auto tới /webhook/notification; URL server và NOTI_SECRET đã được thay bằng chữ giữ chỗ" />
+
 Thay vì mỗi ngân hàng một Shortcut, có thể làm **một** automation có trigger là app của mọi ngân hàng bạn dùng, và đặt
 `bank_hint` = `auto` (để trống cũng được). Bot tự nhận ra ngân hàng từ chính noti:
 

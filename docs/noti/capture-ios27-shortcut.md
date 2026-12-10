@@ -30,7 +30,9 @@ thật, xem README).
 - Có sẵn URL `https://<railway-domain>/webhook/notification` và token `NOTI_SECRET`.
 - Làm một shortcut cho mỗi ngân hàng, **hoặc** một shortcut có trigger là app của mọi ngân hàng đã có parser (Techcombank,
   OCB, TPBank) với `bank_hint` = `auto`: bot tự nhận ra ngân hàng từ noti (xem "Một Shortcut cho mọi ngân hàng" trong
-  [README](README.md)).
+  [README](README.md)). Ví dụ một shortcut dùng chung (URL server và token đã được thay bằng chữ giữ chỗ):
+
+  <img src="../screenshots/noti-ios-shortcut-all-banks.png" width="320" alt="Automation Shortcut iOS 27: trigger là noti từ Techcombank, OCB OMNI hoặc TPBank Mobile, POST JSON với bank_hint auto tới /webhook/notification" />
 - **Mỗi tài khoản ngân hàng chỉ một thiết bị chuyển tiếp noti.** Nếu cùng tài khoản đó bạn cũng cài macro Android (hoặc
   một iPhone khác), tắt một trong hai: hai thiết bị cùng chuyển tiếp một noti tiền vào có thể ghi hai giao dịch (xem
   [README](README.md)).
@@ -138,10 +140,9 @@ Ba câu hỏi quyết định thiết kế Phase 2 (cần trả lời cho từng
       bằng một chuỗi giả như `dummy-token` (bản giả vẫn đủ để xem Import Question có hỏi lại không);
       thử xong thì xoá link chia sẻ. Nếu đã lỡ chia sẻ bản có token thật, đổi `NOTI_SECRET` trên
       Railway rồi cập nhật lại điện thoại.
-- [ ] **Một shortcut có nhiều trigger app thì có biết app nào vừa bắn noti không?** Cách thử: thêm trigger
-      Thông báo cho cả hai app ngân hàng vào cùng một shortcut (iOS 27 cho xếp nhiều trigger), để cả
-      hai noti đến lần lượt, rồi xem biến Notification có cho biết tên hoặc ID của app không (và tên
-      thuộc tính). Nếu không biết, mỗi ngân hàng giữ một shortcut riêng.
+- [x] **Một shortcut có nhiều trigger app thì có biết app nào vừa bắn noti không?** Không cần biết nữa:
+      một trigger Thông báo nhận được nhiều app (Techcombank, OCB OMNI, TPBank Mobile trong ảnh ở mục 1),
+      shortcut gửi `bank_hint` = `auto` và bot tự nhận ra ngân hàng từ chính nội dung noti.
 
 Các mục còn lại (giống phần Android):
 

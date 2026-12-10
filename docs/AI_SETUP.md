@@ -13,13 +13,20 @@ Help me set up this repo:
 https://github.com/maingocanh1702/my-money-went-bot
 
 I am not technical. Please guide me step by step using the simplest Railway path.
-Do not ask me to edit source code.
+Do not ask me to edit source code. Ask me for one thing at a time and wait for
+my answer before moving on.
+
 Help me collect the required settings:
 BOT_TOKEN, CHAT_ID, SHEET_ID, GOOGLE_CREDS_JSON, SEPAY_SECRET,
 TELEGRAM_WEBHOOK_SECRET, EMAIL_SECRET, and CRON_SECRET.
 All of them are mandatory — the bot refuses to start if any is missing.
+
 Then help me set the Telegram webhook, set the SePay webhook, add the Google
 Apps Script that forwards my card notification emails, and test the bot.
+
+If I do not want SePay, set up the free iOS 27 Shortcut path instead
+(docs/noti/capture-ios27-shortcut.md, with NOTI_SECRET). SEPAY_SECRET still
+has to be set, to any long random string, because the bot checks it at boot.
 
 I also use Zalo. After Telegram works, walk me through adding Zalo as a second
 channel: creating the bot in Zalo Bot Manager, finding my ZALO_CHAT_ID with
@@ -37,13 +44,19 @@ Hãy giúp tôi setup repo này:
 https://github.com/maingocanh1702/my-money-went-bot
 
 Tôi không rành kỹ thuật. Hãy hướng dẫn từng bước đơn giản nhất bằng Railway.
-Đừng yêu cầu tôi sửa code.
+Đừng yêu cầu tôi sửa code. Hỏi tôi từng thứ một và chờ tôi trả lời rồi mới đi tiếp.
+
 Hãy giúp tôi lấy đủ các biến cấu hình:
 BOT_TOKEN, CHAT_ID, SHEET_ID, GOOGLE_CREDS_JSON, SEPAY_SECRET,
 TELEGRAM_WEBHOOK_SECRET, EMAIL_SECRET, và CRON_SECRET.
 Tất cả đều bắt buộc — thiếu một biến là bot không khởi động.
+
 Sau đó hướng dẫn tôi set Telegram webhook, set SePay webhook, thêm Google Apps
 Script để chuyển email thông báo thẻ, và test bot.
+
+Nếu tôi không muốn dùng SePay, hướng dẫn tôi đường Shortcut iOS 27 miễn phí
+(docs/noti/capture-ios27-shortcut.md, với NOTI_SECRET). Vẫn phải đặt
+SEPAY_SECRET (chuỗi ngẫu nhiên dài bất kỳ) vì bot kiểm tra biến này khi khởi động.
 
 Tôi có dùng Zalo. Khi Telegram chạy được rồi, hướng dẫn tôi thêm Zalo làm kênh
 thứ hai: tạo bot trong Zalo Bot Manager, lấy ZALO_CHAT_ID bằng
@@ -71,6 +84,13 @@ Do:
 - Verify the Railway health URL returns `{"status":"ok","bot":"Financial Tracking Bot"}`.
 - Help the user set Telegram webhook with `secret_token=<TELEGRAM_WEBHOOK_SECRET>`.
 - Help the user configure SePay webhook URL as `https://<railway-domain>/webhook` and API Key as `SEPAY_SECRET`.
+- Ask whether the user would rather skip SePay. On an iPhone with iOS 27, the free push-notification path
+  replaces it: generate `NOTI_SECRET` (at least 32 characters, `openssl rand -hex 32`), set it on Railway,
+  optionally with `NOTI_MODE=capture` for the first days, and walk them through
+  `docs/noti/capture-ios27-shortcut.md`. One Shortcut covers every supported bank (`bank_hint` = `auto`;
+  Techcombank, OCB and TPBank today). `SEPAY_SECRET` must still be set to any long random string, because
+  the bot checks it at boot. Warn them never to share the Shortcut or post a screenshot of it: the server
+  URL and `NOTI_SECRET` live inside it.
 - Test by sending `/today` to the bot and making one small transaction.
 - Ask whether the user uses Zalo. If they do, add it **after** Telegram is working:
   create the bot in Zalo Bot Manager (the name must start with `Bot`), find
@@ -108,6 +128,15 @@ Do not:
 
 Every one of these is required. The bot handles money over public webhooks, so it fails fast at startup rather than running with an unauthenticated endpoint.
 
+## Optional: bank-app push notifications
+
+| Env var | Meaning |
+|---|---|
+| `NOTI_SECRET` | Random token, at least 32 characters; the Shortcut sends it as `Authorization: Bearer <NOTI_SECRET>`. Unset or shorter → `/webhook/notification` answers 503 and the rest of the bot runs normally |
+| `NOTI_MODE` | `process` (default) records transactions; `capture` only stores notifications in the `Noti Inbox` tab |
+
+Full setup: `docs/noti/capture-ios27-shortcut.md` (iPhone) or `docs/noti/capture-android-macrodroid.md` (Android).
+
 ## Optional: the Zalo channel
 
 Telegram is required whether or not Zalo is used — there is no Zalo-only mode, and the bot exits at startup without `BOT_TOKEN`, `CHAT_ID` and `TELEGRAM_WEBHOOK_SECRET`. Zalo is a second channel on top.
@@ -142,7 +171,8 @@ Set expectations honestly: every command works on Zalo, but Zalo's Bot API sends
 9. User adds all eight env vars to Railway.
 10. Railway health endpoint returns OK.
 11. User sets Telegram webhook.
-12. User sets SePay webhook URL and API Key.
+12. User sets SePay webhook URL and API Key, or, without SePay, sets `NOTI_SECRET` and installs the
+    iOS 27 Shortcut (`docs/noti/capture-ios27-shortcut.md`).
 13. User sends `/today`.
 14. User tests one small transaction.
 15. Optional — user sets up the Gmail → Apps Script forwarder and onboards each card,
@@ -184,3 +214,6 @@ If setup fails, check in this order:
 5. Telegram webhook URL or `TELEGRAM_WEBHOOK_SECRET` mismatch.
 6. SePay webhook URL does not end with `/webhook`.
 7. SePay API Key does not match `SEPAY_SECRET`.
+8. Push path: no new row in the `Noti Inbox` tab means the Shortcut never reached the bot (URL, `NOTI_SECRET`
+   under 32 characters or different from the Shortcut's); a row with status `parse_failed` means the bank's
+   notification was not recognised. `docs/noti/shortcut-failure-log.md` shows how to find a dropped one.

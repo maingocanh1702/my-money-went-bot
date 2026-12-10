@@ -12,6 +12,13 @@ Start here — these are written for operators, not contributors:
   transaction test, command reference, troubleshooting, security and privacy.
   Not technical? Go straight to *Setup for non-technical users*.
 - **[Zalo bot setup](ZALO_BOT_SETUP.md)** — the Zalo channel in detail.
+- **[Bank-app push notifications](noti/README.md)** — the free path without
+  SePay: one iOS 27 Shortcut forwards your bank apps' notifications to the bot
+  ([iPhone setup](noti/capture-ios27-shortcut.md),
+  [Shortcut template](noti/shortcut-template.md),
+  [finding a dropped notification](noti/shortcut-failure-log.md)), or an
+  Android macro ([MacroDroid](noti/capture-android-macrodroid.md)).
+  Techcombank, OCB and TPBank are supported today.
 
 The wiki pages are versioned here in `wiki/` and published automatically on
 every push to `main`, so edit them here rather than on the wiki itself.

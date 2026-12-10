@@ -93,6 +93,8 @@ ALLOWED_MEDIA = {
     "docs/screenshots/noti-iphone-push.png",
     "docs/screenshots/noti-telegram.png",
     "docs/screenshots/noti-ios-shortcut.png",
+    # Real capture of the shared Shortcut; server host and NOTI_SECRET replaced by placeholders, bottom bar cropped.
+    "docs/screenshots/noti-ios-shortcut-all-banks.png",
 }
 APPS_SCRIPT_PLACEHOLDERS = ("SET_YOUR_RAILWAY_WEBHOOK_EMAIL_URL", "SET_EMAIL_SECRET_IN_APPS_SCRIPT")
 

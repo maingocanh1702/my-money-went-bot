@@ -10,7 +10,10 @@ You need:
 
 - A Telegram **or** Zalo account (this guide shows Telegram; for Zalo see [Zalo Setup](Zalo-Setup))
 - A Google account
-- A SePay account connected to your Vietnamese bank
+- A way for transactions to reach the bot — one or more of:
+  - a SePay account connected to your bank (Vietnamese banks; free plan: 50 transactions a month);
+  - an iPhone with iOS 27 and your bank's app (Techcombank, OCB or TPBank today) for the free push-notification path, no SePay needed;
+  - your bank's per-transaction emails in Gmail, for cards.
 - A Railway account
 - About 30 to 45 minutes
 
@@ -19,7 +22,7 @@ You need:
 | Term | Meaning |
 |---|---|
 | Env vars | Settings fields in Railway. You paste values there instead of editing code. |
-| Webhook | A URL where Telegram or SePay sends events to your bot. |
+| Webhook | A URL where Telegram, SePay or your phone's Shortcut sends events to your bot. |
 | Service account | A Google robot email that lets the bot write to your Sheet. |
 | Secret | A random password-like string used to block unknown requests. |
 
@@ -31,7 +34,7 @@ You need:
 4. Create a Google service account, download `credentials.json`, and share the Sheet with the service-account email as Editor.
 5. Deploy the repo on Railway.
 6. Add all eight Railway variables (see the table below — a missing one stops the app from starting).
-7. Set SePay webhook URL to the Railway `/webhook` URL.
+7. Set SePay webhook URL to the Railway `/webhook` URL. Without SePay: add `NOTI_SECRET` (at least 32 characters) on Railway and set up the iOS 27 Shortcut ([guide](https://github.com/maingocanh1702/my-money-went-bot/blob/main/docs/noti/capture-ios27-shortcut.md)); one Shortcut covers every supported bank with `bank_hint` = `auto`.
 8. Set Telegram webhook with `TELEGRAM_WEBHOOK_SECRET`.
 9. Send `/today` to the bot.
 10. Trigger one small transaction and categorize it.
@@ -48,6 +51,7 @@ You need:
 | `TELEGRAM_WEBHOOK_SECRET` | A different long random string | Railway variable `TELEGRAM_WEBHOOK_SECRET` and Telegram `setWebhook` |
 | `EMAIL_SECRET` | Another long random string | Railway variable `EMAIL_SECRET` and the `WEBHOOK_SECRET` in `google_apps_script.js` |
 | `CRON_SECRET` | Another long random string | Railway variable `CRON_SECRET` |
+| `NOTI_SECRET` (optional) | Another random string, at least 32 characters (`openssl rand -hex 32`) | Railway variable `NOTI_SECRET` and the `Authorization` header of the iOS Shortcut |
 
 ## Why there are several variables
 
@@ -59,7 +63,7 @@ The bot has three groups of settings:
 | Google access | `GOOGLE_CREDS_JSON` | Lets the app write to your Google Sheet on Railway. |
 | Security | `SEPAY_SECRET`, `TELEGRAM_WEBHOOK_SECRET`, `EMAIL_SECRET`, `CRON_SECRET` | Blocks fake bank webhooks, fake Telegram updates, fake bank emails, and unauthorized cron triggers. |
 
-**All eight are mandatory.** The bot handles money over public webhooks, so it refuses to start if any one is missing rather than running with an unauthenticated endpoint. Set `EMAIL_SECRET` even if you never use the email pipeline.
+**All eight are mandatory.** The bot handles money over public webhooks, so it refuses to start if any one is missing rather than running with an unauthenticated endpoint. Set `EMAIL_SECRET` even if you never use the email pipeline, and `SEPAY_SECRET` even if you never use SePay. `NOTI_SECRET` is the exception: it is optional, and without it only the push-notification endpoint is off.
 
 Zalo is an optional **extra** channel on top of Telegram, not a replacement — see [Zalo Setup](Zalo-Setup) for the `ZALO_*` variables.
 
@@ -83,10 +87,11 @@ Zalo is an optional **extra** channel on top of Telegram, not a replacement — 
 
 - [ ] Railway domain opens and shows `{"status":"ok","bot":"Financial Tracking Bot"}`.
 - [ ] Telegram bot replies to `/today`.
-- [ ] SePay webhook URL ends with `/webhook`.
+- [ ] SePay webhook URL ends with `/webhook` (if you use SePay).
+- [ ] Push path (if you use it): a bank notification adds a row to the `Noti Inbox` tab with status `recorded`.
 - [ ] First small transaction appears in Telegram.
 - [ ] Google Sheet tabs are created automatically.
 - [ ] The transaction appears in the Sheet.
 
-Next: [Railway Deployment](Railway-Deployment), [Google Sheets Setup](Google-Sheets-Setup), and [SePay Setup](SePay-Setup).
+Next: [Railway Deployment](Railway-Deployment), [Google Sheets Setup](Google-Sheets-Setup), [SePay Setup](SePay-Setup), and the [iOS 27 Shortcut guide](https://github.com/maingocanh1702/my-money-went-bot/blob/main/docs/noti/capture-ios27-shortcut.md).
 
