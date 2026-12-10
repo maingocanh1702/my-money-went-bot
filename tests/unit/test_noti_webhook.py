@@ -832,3 +832,28 @@ async def test_a_422_logs_the_field_name_and_never_its_value(bot, capsys, payloa
     (line,) = [ln for ln in capsys.readouterr().out.splitlines() if ln.startswith("[noti]")]
     assert f"outcome=invalid_payload field={field} http=422" in line
     assert not any(value in line for value in ("482913", "MEMOSECRET", "palm"))
+
+
+# ─── One Shortcut for every bank (bank_hint "auto") ──────────────
+
+async def test_an_auto_push_is_recorded_once_and_its_hinted_twin_is_the_same_transaction(bot):
+    """Switching from one Shortcut per bank to one for all must not book anything twice: same reference."""
+    seed_tcb("1111")
+
+    assert (await post(push(1, bank_hint="auto"))).json() == ACCEPTED
+    assert (await post(push(1, posted_at=inbox()[0]["posted_at"]))).json() == ACCEPTED
+
+    assert statuses() == [("recorded", ""), ("duplicate", "same_ref")]
+    assert len(transactions()) == 1
+    assert inbox()[0]["bank_hint"] == "auto"                   # stored as sent: a reprocess routes it the same way
+
+
+async def test_an_unreadable_auto_push_alerts_under_the_bank_it_was_recognised_as(bot, alert_clock, limiter_clock):
+    from i18n.core import t
+
+    await post(push(1, bank_hint="auto", **UNREADABLE))
+
+    (row,) = inbox()
+    assert (row["status"], row["note"]) == ("parse_failed", "")
+    (alert,) = bot.sent
+    assert alert == t("noti.alert.parse_failed", bank="tcb", row=row["_row"])

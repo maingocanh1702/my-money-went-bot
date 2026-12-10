@@ -1,6 +1,6 @@
 """handlers/noti_parser_tpb.py — TPBank Mobile push notifications, written against a real sample (2026-12-08).
 
-    TPBank Mobile                      title (not read: the bank is chosen by bank_hint)
+    TPBank Mobile                      title (not read: the bank is chosen by bank_hint or by detect_bank)
     (TPBank): 08/12/26;15:15           the bank's date and time, two-digit year
     TK: xxxx1234567                    the account, masked; at least 4 trailing digits
     PS:+2.000VND                       "phat sinh": the sign is the direction (+ in, - out); dot thousands

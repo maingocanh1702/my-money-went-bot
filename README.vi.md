@@ -10,7 +10,7 @@
 
 **Tự động theo dõi giao dịch của mọi tài khoản ngân hàng và mọi loại thẻ — tín dụng lẫn ghi nợ.** Mỗi giao dịch tự vào Google Sheet của bạn và được phân loại ngay trong **Telegram** — hoặc **Zalo**, nếu đó là chỗ bạn ở. Không nhập tay, không đưa login ngân hàng, không lưu data ở bên thứ ba.
 
-📱 **Mới — không cần trả phí SePay.** Trên iPhone iOS 27, một Shortcut miễn phí chuyển thẳng noti của app ngân hàng lên bot: không SePay, không ApiPay, không mất phí theo giao dịch. Dành cho mọi ngân hàng, ở mọi quốc gia, miễn là app gửi noti đẩy: đã hỗ trợ Techcombank, thêm ngân hàng của bạn chỉ cần một parser nhỏ. Tài khoản ngân hàng Việt Nam vẫn có thể đi qua SePay. [Xem cách hoạt động →](#app-ngân-hàng-bất-kỳ--qua-noti-đẩy)
+📱 **Mới — không cần trả phí SePay.** Trên iPhone iOS 27, một Shortcut miễn phí chuyển thẳng noti của app ngân hàng lên bot: không SePay, không ApiPay, không mất phí theo giao dịch. Dành cho mọi ngân hàng, ở mọi quốc gia, miễn là app gửi noti đẩy: đã hỗ trợ Techcombank, OCB và TPBank, một Shortcut dùng chung cho tất cả, thêm ngân hàng của bạn chỉ cần một parser nhỏ. Tài khoản ngân hàng Việt Nam vẫn có thể đi qua SePay. [Xem cách hoạt động →](#app-ngân-hàng-bất-kỳ--qua-noti-đẩy)
 
 > 🙏 **Credits:** xây dựng dựa trên các pattern từ [`maddyle8124/spend-less-bot`](https://github.com/maddyle8124/spend-less-bot). Cảm ơn Maddy rất nhiều — không có repo gốc này thì My Money Went cũng không có.
 
@@ -103,7 +103,7 @@ vào *đâu*, không cần biết giá trị của bạn là gì.
 
 - **Tài khoản ngân hàng Việt Nam** — link với [SePay](https://sepay.vn), mọi khoản chuyển khoản, thanh toán thẻ hay nhận lương đều về dưới dạng webhook trong vài giây. Gói Free của SePay đủ 50 giao dịch/tháng — xem [SePay tính phí thế nào](#sepay-tính-phí-thế-nào).
 - **Thẻ — tín dụng và ghi nợ (debit)** — ngân hàng gửi email cho mỗi lần quẹt, và một Google Apps Script nhỏ chuyển email đó tới bot. Hai loại thẻ đi chung một đường; thẻ debit không cần code riêng, chỉ cần ngân hàng có gửi email báo giao dịch. Cách này cũng phủ luôn các ngân hàng SePay chưa ký. Không tốn phí.
-- **Noti đẩy của app ngân hàng — mới, miễn phí** — Shortcut trên iPhone iOS 27 (hoặc app nghe noti trên Android) chuyển từng noti của app ngân hàng lên bot. Không cần tài khoản SePay hay ApiPay, không mất phí theo giao dịch; điện thoại của bạn làm việc đó. Hiện hỗ trợ Techcombank; xem [App ngân hàng bất kỳ — qua noti đẩy](#app-ngân-hàng-bất-kỳ--qua-noti-đẩy).
+- **Noti đẩy của app ngân hàng — mới, miễn phí** — Shortcut trên iPhone iOS 27 (hoặc app nghe noti trên Android) chuyển từng noti của app ngân hàng lên bot. Không cần tài khoản SePay hay ApiPay, không mất phí theo giao dịch; điện thoại của bạn làm việc đó. Hiện hỗ trợ Techcombank, OCB và TPBank, tất cả trong một Shortcut; xem [App ngân hàng bất kỳ — qua noti đẩy](#app-ngân-hàng-bất-kỳ--qua-noti-đẩy).
 
 Dù đến bằng đường nào, giao dịch đều được ghi vào Google Sheet *của bạn*, gắn đúng tài khoản gốc, và phân loại bằng một cú tap — hoặc không cần tap, khi bạn đã dạy bot một keyword rule. `/report` sau đó cắt theo tài khoản, theo danh mục, theo tuần / tháng / quý / năm.
 
@@ -305,9 +305,11 @@ Cake là ví dụ có sẵn. **Thẻ nào — tín dụng hay debit — và ngâ
 | Ngân hàng | Đến bằng | Trạng thái |
 |---|---|---|
 | Techcombank | noti đẩy (Shortcut iOS 27) | đọc và ghi giao dịch |
+| OCB | noti đẩy (Shortcut iOS 27) | đọc và ghi giao dịch |
+| TPBank | noti đẩy (Shortcut iOS 27) | đọc và ghi giao dịch (đã có mẫu tiền vào; tiền ra giả định cùng khuôn) |
 | Cake by VPBank | noti đẩy | chỉ lưu; Cake vẫn đi qua email cho tới khi có mẫu |
 
-Điện thoại chuyển mỗi noti của app ngân hàng bạn chọn; bot đọc thành cùng payload với SePay và email, nên tài khoản, danh mục, báo cáo và chống trùng dùng chung. `NOTI_MODE=capture` chỉ lưu noti, không ghi giao dịch: nên bật chế độ này mấy ngày đầu. Giới hạn cần biết: điện thoại phải bật và có mạng, và noti bị vuốt đi trước khi Shortcut chạy thì bot không thấy. Thêm ngân hàng mới cần vài mẫu noti thật (xuất và ẩn danh bằng `scripts/export_noti_fixtures.py`) và một module parser như `handlers/noti_parser_tcb.py`, đăng ký trong `handlers/noti_parser.py`. Hướng dẫn đầy đủ: [`docs/noti/README.md`](docs/noti/README.md).
+Điện thoại chuyển mỗi noti của app ngân hàng bạn chọn; bot đọc thành cùng payload với SePay và email, nên tài khoản, danh mục, báo cáo và chống trùng dùng chung. `NOTI_MODE=capture` chỉ lưu noti, không ghi giao dịch: nên bật chế độ này mấy ngày đầu. Giới hạn cần biết: điện thoại phải bật và có mạng, và noti bị vuốt đi trước khi Shortcut chạy thì bot không thấy. Thêm ngân hàng mới cần vài mẫu noti thật (xuất và ẩn danh bằng `scripts/export_noti_fixtures.py`) và một module parser như `handlers/noti_parser_tcb.py`, đăng ký trong `handlers/noti_parser.py` kèm một dấu nhận diện trong `detect_bank` (thứ ngân hàng luôn in ở một chỗ cố định) để Shortcut dùng chung nhận ra ngân hàng đó. Hướng dẫn đầy đủ: [`docs/noti/README.md`](docs/noti/README.md).
 
 ---
 
@@ -621,20 +623,24 @@ Với ngân hàng SePay chưa hỗ trợ, hoặc để khỏi trả phí SePay, 
 
 **B. Trên iPhone** (tên menu có thể khác chút giữa các bản iOS 27)
 
-1. **Phím tắt (Shortcuts) → Tự động hoá → +**, chọn trigger **Thông báo (Notification)** ("khi tôi nhận được thông báo từ một app") và chỉ chọn **app ngân hàng của bạn**. Để trống bộ lọc tiêu đề/nội dung: server đã lọc rồi. Chọn **chạy ngay**, không chọn "hỏi trước khi chạy".
+1. **Phím tắt (Shortcuts) → Tự động hoá → +**, chọn trigger **Thông báo (Notification)** ("khi tôi nhận được thông báo từ một app") và chỉ chọn **app ngân hàng**: một app, hoặc mọi ngân hàng đã hỗ trợ mà bạn dùng (Techcombank, OCB, TPBank) trong cùng một trigger. Đừng thêm app của ngân hàng chưa có parser (noti của chúng rời máy mà không để làm gì) hay app nào khác. Để trống bộ lọc tiêu đề/nội dung: server đã lọc rồi. Chọn **chạy ngay**, không chọn "hỏi trước khi chạy".
 2. Thêm action **Định dạng ngày (Format Date)**. Đầu vào: ngày giờ của noti. Kiểu: **ISO 8601, có cả giờ** (ví dụ `2026-12-04T17:26:09+07:00`). Đừng bỏ bước này: noti thiếu `posted_at` hoặc chỉ có ngày thì không ghi được giao dịch.
 3. Thêm **Lấy nội dung của URL (Get Contents of URL)**: URL `https://<domain-của-bạn>/webhook/notification`, phương thức `POST`, header `Authorization` = `Bearer <NOTI_SECRET>`, nội dung yêu cầu **JSON**. Thêm các trường sau (đều là văn bản) ngay trong action này, không cần Từ điển riêng:
 
    | Khoá | Giá trị |
    |---|---|
    | `platform` | `ios` |
-   | `bank_hint` | `tcb` cho Techcombank (gõ cố định) |
+   | `bank_hint` | `auto`: bot tự nhận ra ngân hàng từ noti. Hoặc gõ cố định (`tcb`, `ocb`, `tpb`) nếu Shortcut chỉ nghe một ngân hàng |
    | `title` | tiêu đề của noti |
    | `subtitle` | phụ đề của noti (bỏ qua nếu không có) |
    | `body` | nội dung của noti |
    | `posted_at` | kết quả của **Định dạng ngày** |
    | `device_id` | tên tuỳ ý, ví dụ `iphone-1` |
    | `client_version` | văn bản tuỳ ý, ví dụ `ios-shortcut-1` |
+
+   Gửi `title`, `subtitle` và `body` **riêng từng khoá** như bảng trên. Shortcut gộp tiêu đề và nội dung thành một khối chữ thì không ngân hàng nào đọc được.
+
+   **Một Shortcut cho mọi ngân hàng.** Với `bank_hint` = `auto`, bot chỉ nhìn những gì ngân hàng in ở chỗ cố định (Techcombank: tiêu đề `+ VND …` / `- VND …` và dòng đầu `Account:`; OCB: ngày giờ `D/M H:MM` rồi tới `Tài khoản:`; TPBank: dòng đầu `(TPBank):`), không bao giờ nhìn nội dung chuyển khoản do người gửi tự viết. Việc này chỉ chọn parser; parser vẫn kiểm từng dòng. Noti không khớp ngân hàng nào, hoặc khớp hơn một, thì bot không đoán: nếu có số tiền, noti thành `parse_failed` và bạn nhận cảnh báo. Chuyển từ Shortcut từng ngân hàng sang Shortcut dùng chung không ghi trùng giao dịch nào, nhưng nhớ tắt các Shortcut cũ, nếu không mỗi noti bị gửi hai lần.
 
 4. Nên làm: trước action đó, thêm một **Nếu (If)** để dừng Shortcut khi tiêu đề hoặc nội dung chứa `OTP`, `mã xác thực` hoặc `mật khẩu`. Server vẫn bỏ noti OTP, nhưng cách này giữ chúng không rời khỏi điện thoại.
 5. Lần chạy đầu iOS sẽ hỏi Shortcut có được kết nối tới domain của bạn không. Chọn **Luôn cho phép**, nếu không các lần sau sẽ chạy mà không gửi được.

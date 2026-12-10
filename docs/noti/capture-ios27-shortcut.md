@@ -28,7 +28,9 @@ thật, xem README).
 - **Thông báo của app ngân hàng phải đang bật** trong Cài đặt. Nếu tắt, nhiều khả năng trigger không
   chạy; thử cả trường hợp này và ghi vào findings.
 - Có sẵn URL `https://<railway-domain>/webhook/notification` và token `NOTI_SECRET`.
-- Làm một shortcut cho mỗi ngân hàng (`tcb`, `cake`). Phần 4 có thử gộp nhiều trigger vào một shortcut.
+- Làm một shortcut cho mỗi ngân hàng, **hoặc** một shortcut có trigger là app của mọi ngân hàng đã có parser (Techcombank,
+  OCB, TPBank) với `bank_hint` = `auto`: bot tự nhận ra ngân hàng từ noti (xem "Một Shortcut cho mọi ngân hàng" trong
+  [README](README.md)).
 - **Mỗi tài khoản ngân hàng chỉ một thiết bị chuyển tiếp noti.** Nếu cùng tài khoản đó bạn cũng cài macro Android (hoặc
   một iPhone khác), tắt một trong hai: hai thiết bị cùng chuyển tiếp một noti tiền vào có thể ghi hai giao dịch (xem
   [README](README.md)).
@@ -74,7 +76,7 @@ thật, xem README).
    | Khoá | Giá trị |
    | --- | --- |
    | `platform` | `ios` |
-   | `bank_hint` | `tcb` hoặc `cake` (gõ cố định; Cake chưa có parser nên xem [README](README.md) trước khi bật) |
+   | `bank_hint` | `tcb`, `ocb`, `tpb` (gõ cố định theo app của shortcut), hoặc `auto` nếu một shortcut cho nhiều ngân hàng |
    | `title` | Tiêu đề của biến **Notification** |
    | `subtitle` | Phụ đề của biến **Notification** (bỏ qua nếu không có) |
    | `body` | Nội dung (body / message) của biến **Notification** |

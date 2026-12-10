@@ -515,18 +515,22 @@ def test_the_date_comes_from_posted_at_else_the_servers_clock_else_nothing():
 
 # ─── Routing ─────────────────────────────────────────────────────
 
-def test_routing_by_bank_hint_then_app_id():
+def test_routing_by_bank_hint_then_app_id_then_the_push_itself():
     assert BANK_APPS == {}                                          # Phase 3 fills it
     assert parse_notification(_tcb(bank_hint=" TCB "))["_source"] == "noti_tcb"
     assert parse_notification(_tcb(bank_hint="vcb")) is None         # a bank with no parser
-    assert parse_notification(_tcb(bank_hint="")) is None            # no hint, and no app to route by
-    assert parse_notification(_tcb(bank_hint="", app_id="vn.com.techcombank.bb.app")) is None
+    # No hint and no app to route by: recognised from its shape (tests/unit/test_noti_auto_bank.py), the same reading
+    # as with the hint typed in.
+    assert parse_notification(_tcb(bank_hint="")) == parse_notification(_tcb())
+    assert parse_notification(_tcb(bank_hint="", app_id="vn.com.techcombank.bb.app")) == parse_notification(_tcb())
 
 
 def test_an_app_id_in_bank_apps_routes_only_when_there_is_no_hint(monkeypatch):
     monkeypatch.setitem(BANK_APPS, "vn.com.techcombank.bb.app", "tcb")
     assert parse_notification(_tcb(bank_hint="", app_id="vn.com.techcombank.bb.app"))["_source"] == "noti_tcb"
     assert parse_notification(_tcb(bank_hint="vcb", app_id="vn.com.techcombank.bb.app")) is None
+    monkeypatch.setitem(BANK_APPS, "com.ocb.omni", "ocb")           # a known app beats what the push looks like
+    assert parse_notification(_tcb(bank_hint="auto", app_id="com.ocb.omni")) is None
 
 
 def test_the_cake_route_is_a_stub_until_there_are_real_samples():
