@@ -194,6 +194,49 @@ async def _notify_cancellation_applied(row_num, result, amount, currency, descri
     )
 
 
+async def _cancel_on_arrival(row_num: int, *, amount: float, currency: str,
+                             description: str, tx_date_aware, source_family: str) -> bool:
+    """Cancel a purchase the moment it is written, if its reversal came first.
+
+    The bank's notices can arrive out of order: the cancellation was already
+    filed as unmatched when this purchase turned up. Left alone, the purchase
+    would sit in the books as money spent. True when it was cancelled; False
+    (the purchase is then handled as normal) when there is no waiting notice or
+    the cancel did not go through.
+
+    The notice is marked used in the Excluded Events tab AFTER the cancel, so a
+    failure in between leaves a spent-looking row that /cancel_tx can still fix
+    rather than a consumed notice with nothing cancelled.
+    """
+    try:
+        orphan = sh.find_orphan_cancellation(
+            amount=amount, currency=currency, description=description,
+            tx_dt=tx_date_aware,
+        )
+    except Exception as e:
+        print(f"[cancel] orphan lookup failed row={row_num}: {e}")
+        return False
+    if orphan is None:
+        return False
+
+    result = ctx.cancel(row_num)
+    if not result.get("ok"):
+        print(f"[cancel] late cancel refused row={row_num}: {result.get('reason')}")
+        return False
+
+    _require_recorded(
+        ref_code=f"{sh.LATE_CANCEL_REF_PREFIX}{orphan['ref_code']}",
+        source=orphan["source"] or source_family,
+        occurred_at=orphan["occurred_at"],
+        amount=amount, currency=currency, tx_type="Huỷ giao dịch",
+        reason="cancellation_applied_late", description=description,
+    )
+    print(f"[cancel] purchase row={row_num} cancelled on arrival "
+          f"(notice {orphan['ref_code']!r} came first)")
+    await _notify_cancellation_applied(row_num, result, amount, currency, description)
+    return True
+
+
 async def _notify_cancellation_unmatched(amount, currency, description) -> None:
     text = (
         _tr("sepay.notify_cancellation_unmatched.1", v=md_safe(description), v2=sh.fmt_amount(amount, currency))
@@ -575,6 +618,17 @@ async def _handle_transaction(payload: dict, *, trusted_email: bool,
         ledger_tx_type="expense",
         account_source_key=resolved.source_key or "",
     )
+
+    # ── Its reversal may already have arrived ─────────────────
+    # Before the transfer pairing, cashback and the category picker: a purchase
+    # the bank already gave back is not spending, so none of those apply.
+    if await _cancel_on_arrival(
+            row_num, amount=amount, currency=currency, description=description,
+            tx_date_aware=tx_date_aware, source_family=source_family):
+        if resolved.status == "new_identifier":
+            await prompt_new_account(resolved.source_key, resolved.identifier, row_num)
+            await prompt_zalo_new_account(resolved.source_key, resolved.identifier, row_num)
+        return TxOutcome("cancellation", "cancelled_on_arrival")
 
     # ── Own-account transfer, detected automatically ──────────
     # The incoming half may already be here (it arrived first). Done BEFORE

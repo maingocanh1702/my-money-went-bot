@@ -799,10 +799,141 @@ def record_excluded_event(*, ref_code: str, source: str, occurred_at: str, amoun
             str(description or "")[:200],
         ])
         print(f"[excluded] recorded {reason!r} ref={ref_code!r} {currency}")
+        _orphan_note_recorded(ref_code=ref_code, source=source, occurred_at=occurred_at,
+                              amount=amount, currency=currency, reason=reason,
+                              description=description)
         return True
     except Exception as e:
         print(f"[excluded] could not record {reason!r} ref={ref_code!r}: {e}")
         return False
+
+
+# How far BEHIND a purchase a cancellation notice may sit and still be its
+# reversal. Both mails carry the bank's own clock, and a reversal cannot be
+# earlier than what it reverses, so the notice's time must fall in
+# [purchase time, purchase time + this window].
+ORPHAN_CANCEL_WINDOW = timedelta(days=2)
+LATE_CANCEL_REF_PREFIX = "late:"
+
+# The unmatched notices still waiting for their purchase, kept in memory.
+# Checking the sheet for every new expense would cost 2-3 Sheets reads each
+# time, on the same ~60-reads-a-minute quota every entry point shares. The tab
+# is read ONCE per process (priming); after that this process's own writes keep
+# the index current: an unmatched notice is added when it is recorded, and
+# dropped when its purchase consumes it.
+_orphan_lock = threading.Lock()
+_orphan_cache: dict = {"primed": False, "notices": {}}
+
+
+def _reset_orphan_cache() -> None:
+    """Forget the index; the next lookup reads the tab again."""
+    with _orphan_lock:
+        _orphan_cache["primed"] = False
+        _orphan_cache["notices"] = {}
+
+
+def _orphan_entry(ref, source, occurred_at, amount, currency, description) -> dict | None:
+    occurred = _parse_local_datetime(occurred_at)
+    if occurred is None:
+        return None
+    try:
+        amt = _parse_amount(amount)
+    except (ValueError, TypeError):
+        return None
+    return {
+        "ref_code": str(ref).strip(), "source": str(source or "").strip(),
+        "occurred_at": str(occurred_at).strip(), "occurred_dt": occurred,
+        "amount": amt, "currency": (str(currency or "").strip().upper() or "VND"),
+        "description": str(description or "").strip().lower(),
+    }
+
+
+def _orphan_note_recorded(*, ref_code, source, occurred_at, amount, currency,
+                          reason, description) -> None:
+    """Keep the index in step with a line just written to Excluded Events."""
+    with _orphan_lock:
+        if not _orphan_cache["primed"]:
+            return          # priming reads the tab, this line included
+        if reason == "cancellation_no_match":
+            entry = _orphan_entry(ref_code, source, occurred_at, amount, currency, description)
+            if entry and entry["ref_code"]:
+                _orphan_cache["notices"][entry["ref_code"]] = entry
+        elif reason == "cancellation_applied_late":
+            ref = str(ref_code or "").strip()
+            if ref.startswith(LATE_CANCEL_REF_PREFIX):
+                _orphan_cache["notices"].pop(ref[len(LATE_CANCEL_REF_PREFIX):], None)
+
+
+def _prime_orphan_cache() -> bool:
+    """Load the waiting notices from the tab. False (and not primed) on failure."""
+    try:
+        rows = _ensure_excluded_events_tab().get_all_values()[1:]
+    except Exception as e:
+        print(f"[cancel] could not read the excluded-events ledger: {e}")
+        return False
+    consumed = {
+        str(r[3]).strip()[len(LATE_CANCEL_REF_PREFIX):]
+        for r in rows
+        if len(r) > 7 and str(r[7]).strip() == "cancellation_applied_late"
+        and str(r[3]).strip().startswith(LATE_CANCEL_REF_PREFIX)
+    }
+    horizon = datetime.now(pytz.timezone(TIMEZONE)) - ORPHAN_CANCEL_WINDOW - timedelta(days=1)
+    notices = {}
+    for r in rows:
+        if len(r) < 9 or str(r[7]).strip() != "cancellation_no_match":
+            continue
+        ref = str(r[3]).strip()
+        if not ref or ref in consumed:
+            continue
+        entry = _orphan_entry(ref, r[2], r[1], r[4], r[5], r[8])
+        if entry and entry["occurred_dt"] >= horizon:
+            notices[ref] = entry
+    with _orphan_lock:
+        _orphan_cache["notices"] = notices
+        _orphan_cache["primed"] = True
+    return True
+
+
+def find_orphan_cancellation(*, amount: float, currency: str, description: str,
+                             tx_dt: datetime) -> dict | None:
+    """A cancellation notice that arrived BEFORE the purchase it reverses.
+
+    The bank's mails are not delivered in order: the reversal can reach the bot
+    first, find no purchase to cancel, and be filed as `cancellation_no_match`.
+    The purchase then arrives and is booked as money spent, although the bank
+    already gave it back. Called for every new expense, this finds that
+    waiting notice so the purchase can be cancelled on arrival.
+
+    A match needs the same merchant string, currency and amount, a notice time
+    inside [tx_dt, tx_dt + ORPHAN_CANCEL_WINDOW], and a notice nobody consumed
+    yet. The time rule is what keeps a genuinely declined payment from eating
+    a later, real purchase of the same merchant and price: that purchase is
+    dated after the notice, so it never qualifies.
+
+    Returns {ref_code, source, occurred_at, occurred_dt} for the earliest
+    matching notice, or None. Fails OPEN: if the tab cannot be read the purchase
+    is booked as usual, never lost. Costs no Sheets read once the index is primed.
+    """
+    if not _orphan_cache["primed"] and not _prime_orphan_cache():
+        return None
+
+    want_desc = (description or "").strip().lower()
+    want_cur = (currency or "VND").upper().strip() or "VND"
+    best = None
+    with _orphan_lock:
+        for entry in list(_orphan_cache["notices"].values()):
+            if entry["description"] != want_desc or entry["currency"] != want_cur:
+                continue
+            if abs(entry["amount"] - float(amount)) >= 1:
+                continue
+            occurred = entry["occurred_dt"]
+            if occurred < tx_dt or occurred > tx_dt + ORPHAN_CANCEL_WINDOW:
+                continue
+            if best is None or occurred < best["occurred_dt"]:
+                best = entry
+    if best is None:
+        return None
+    return {k: best[k] for k in ("ref_code", "source", "occurred_at", "occurred_dt")}
 
 
 # -----------------------------------------------------
