@@ -2,6 +2,20 @@
 
 All notable changes to MyMoneyWent will be documented in this file.
 
+## A cancellation that arrives before its purchase no longer counts as spending
+
+Bank mails are not delivered in order. When a cancellation reached the bot
+before the purchase it reverses, it found nothing to cancel and was filed as
+`cancellation_no_match`; the purchase then arrived and was booked as money
+spent although the bank had refunded it. A new expense is now checked against
+those waiting notices (same merchant, currency and amount, notice time between
+the purchase and two days after it, notice not yet used). On a match the
+purchase is cancelled the moment it is written, before cashback and the
+category picker, and the notice is marked used (`cancellation_applied_late` in
+Excluded Events). The waiting notices are kept in memory after one read of the
+tab, so the check costs no Sheets quota. A declined payment still cannot cancel
+a later purchase: that purchase is dated after the notice.
+
 ## Noti ingestion: one Shortcut for every bank (unreleased)
 
 A notification sent with `bank_hint` = `auto` (or blank) is routed to the bank it

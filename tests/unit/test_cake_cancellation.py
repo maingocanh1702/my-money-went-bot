@@ -363,3 +363,138 @@ async def test_a_declined_payment_writes_no_row_and_cancels_nothing(world):
     ws = sh._sheet(S.EXCLUDED_EVENTS)
     reasons = [r[7] for r in ws.get_all_values()[1:] if len(r) > 7]
     assert "cancellation_no_match" in reasons
+
+
+# ─── The reversal arrives BEFORE the purchase it reverses ────────
+#
+# Live bug (Dec 2026): the bank's mails are not delivered in order. The
+# cancellation reached the bot first, found nothing to cancel and was filed as
+# `cancellation_no_match`; the purchase then arrived and was booked as money
+# spent, even though the bank had already refunded it.
+
+def _reasons():
+    ws = sh._sheet(S.EXCLUDED_EVENTS)
+    return [r[7] for r in ws.get_all_values()[1:] if len(r) > 7]
+
+
+def _stamp(hour, minute):
+    return datetime.now(TZ).replace(hour=hour, minute=minute).strftime("%H:%M %d/%m/%Y")
+
+
+@pytest.mark.asyncio
+async def test_a_purchase_whose_cancellation_came_first_is_cancelled_on_arrival(world):
+    import handlers.sepay as sepay
+
+    await sepay.handle_trusted_email_transaction(_payload(
+        SUBJECT_CANCELLED, _body(_stamp(19, 4), "Thất bại")))
+    assert "cancellation_no_match" in _reasons()
+    assert len(_live_rows()) == 0
+
+    await sepay.handle_trusted_email_transaction(_payload(
+        SUBJECT_OK, _body(_stamp(18, 23), "Thành công")))
+
+    assert len(_live_rows()) == 0, "a refunded purchase was booked as money spent"
+    assert _outstanding() == 0, "the credit line was left drawn"
+    assert "cancellation_applied_late" in _reasons()
+    assert any("huỷ" in t.lower() or "cancel" in t.lower() for t in world["sent"])
+
+
+@pytest.mark.asyncio
+async def test_a_declined_payment_does_not_eat_a_later_real_purchase(world):
+    """The notice is older than this purchase, so it cannot be its reversal."""
+    import handlers.sepay as sepay
+
+    await sepay.handle_trusted_email_transaction(_payload(
+        SUBJECT_CANCELLED, _body(_stamp(19, 4), "Thất bại")))
+    await sepay.handle_trusted_email_transaction(_payload(
+        SUBJECT_OK, _body(_stamp(21, 0), "Thành công")))
+
+    assert len(_live_rows()) == 1, "a real purchase was cancelled by an older notice"
+    assert "cancellation_applied_late" not in _reasons()
+
+
+@pytest.mark.asyncio
+async def test_one_waiting_notice_cancels_only_one_purchase(world):
+    import handlers.sepay as sepay
+
+    await sepay.handle_trusted_email_transaction(_payload(
+        SUBJECT_CANCELLED, _body(_stamp(19, 4), "Thất bại")))
+    await sepay.handle_trusted_email_transaction(_payload(
+        SUBJECT_OK, _body(_stamp(18, 0), "Thành công")))
+    await sepay.handle_trusted_email_transaction(_payload(
+        SUBJECT_OK, _body(_stamp(18, 23), "Thành công")))
+
+    assert len(_live_rows()) == 1
+    assert _reasons().count("cancellation_applied_late") == 1
+
+
+@pytest.mark.asyncio
+async def test_a_different_amount_is_not_cancelled(world):
+    import handlers.sepay as sepay
+
+    await sepay.handle_trusted_email_transaction(_payload(
+        SUBJECT_CANCELLED, _body(_stamp(19, 4), "Thất bại")))
+    await sepay.handle_trusted_email_transaction(_payload(
+        SUBJECT_OK, _body(_stamp(18, 23), "Thành công", amount="39.000 đ")))
+
+    assert len(_live_rows()) == 1
+
+
+def test_a_notice_further_ahead_than_the_window_is_not_a_reversal(fake_ss):
+    sh._ensure_excluded_events_tab()
+    t0 = datetime.now(TZ).replace(hour=10, minute=0, second=0, microsecond=0)
+    sh.record_excluded_event(
+        ref_code="N1", source="email", reason="cancellation_no_match",
+        occurred_at=(t0 + sh.ORPHAN_CANCEL_WINDOW + timedelta(hours=1)).strftime("%Y-%m-%d %H:%M:%S"),
+        amount=18_000, currency="VND", tx_type="Huỷ giao dịch", description=MERCHANT)
+    assert sh.find_orphan_cancellation(
+        amount=18_000, currency="VND", description=MERCHANT, tx_dt=t0) is None
+    sh.record_excluded_event(
+        ref_code="N2", source="email", reason="cancellation_no_match",
+        occurred_at=(t0 + timedelta(hours=1)).strftime("%Y-%m-%d %H:%M:%S"),
+        amount=18_000, currency="VND", tx_type="Huỷ giao dịch", description=MERCHANT)
+    found = sh.find_orphan_cancellation(
+        amount=18_000, currency="VND", description=MERCHANT, tx_dt=t0)
+    assert found and found["ref_code"] == "N2"
+
+
+def test_once_primed_a_lookup_costs_no_sheet_read(fake_ss, monkeypatch):
+    """The Sheets quota is shared by every entry point; checking the tab for
+    every new expense would spend it. The tab is read once, then the index is
+    kept current by this process's own writes."""
+    sh._ensure_excluded_events_tab()
+    t0 = datetime.now(TZ).replace(hour=10, minute=0, second=0, microsecond=0)
+    assert sh.find_orphan_cancellation(
+        amount=18_000, currency="VND", description=MERCHANT, tx_dt=t0) is None
+
+    def _no_read():
+        raise AssertionError("the Excluded Events tab was read again")
+    monkeypatch.setattr(sh, "_prime_orphan_cache", _no_read)
+
+    # A notice recorded by this process is seen without a read ...
+    sh.record_excluded_event(
+        ref_code="N1", source="email", reason="cancellation_no_match",
+        occurred_at=(t0 + timedelta(hours=1)).strftime("%Y-%m-%d %H:%M:%S"),
+        amount=18_000, currency="VND", tx_type="Huỷ giao dịch", description=MERCHANT)
+    assert sh.find_orphan_cancellation(
+        amount=18_000, currency="VND", description=MERCHANT, tx_dt=t0)["ref_code"] == "N1"
+    # ... and is gone once its purchase has consumed it.
+    sh.record_excluded_event(
+        ref_code="late:N1", source="email", reason="cancellation_applied_late",
+        occurred_at=(t0 + timedelta(hours=1)).strftime("%Y-%m-%d %H:%M:%S"),
+        amount=18_000, currency="VND", tx_type="Huỷ giao dịch", description=MERCHANT)
+    assert sh.find_orphan_cancellation(
+        amount=18_000, currency="VND", description=MERCHANT, tx_dt=t0) is None
+
+
+def test_a_notice_filed_before_a_restart_is_still_found(fake_ss):
+    """Priming reads the tab, so a notice written by an earlier process counts."""
+    sh._ensure_excluded_events_tab()
+    t0 = datetime.now(TZ).replace(hour=10, minute=0, second=0, microsecond=0)
+    sh.record_excluded_event(
+        ref_code="N9", source="email", reason="cancellation_no_match",
+        occurred_at=(t0 + timedelta(hours=1)).strftime("%Y-%m-%d %H:%M:%S"),
+        amount=18_000, currency="VND", tx_type="Huỷ giao dịch", description=MERCHANT)
+    sh._reset_orphan_cache()                      # as if the process had restarted
+    assert sh.find_orphan_cancellation(
+        amount=18_000, currency="VND", description=MERCHANT, tx_dt=t0)["ref_code"] == "N9"
