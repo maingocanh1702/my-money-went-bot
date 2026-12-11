@@ -69,6 +69,8 @@ AUTO_HINTS = frozenset({"", "auto"})
 _TCB_TITLE = re.compile(r"[+\-\u2212\u2013]\s*vnd\s*[0-9]")                          # "+ VND 10,000"
 _TCB_FIRST = re.compile(r"account\s*:")                                       # "Account: 1903...1111"
 _OCB_HEAD = re.compile(r"[0-9]{1,2}/[0-9]{1,2}\s+[0-9]{1,2}:[0-9]{2}\s+tai\s+khoan\s*:")  # "08/12 15:14 Tài khoản:"
+# The credit-card push of OCB: "12/12 01:23 Thẻ tín dụng: 52-8637 Số tiền: ...", a card where the account push has "Tài khoản".
+_OCB_CARD_HEAD = re.compile(r"[0-9]{1,2}/[0-9]{1,2}\s+[0-9]{1,2}:[0-9]{2}\s+the\s+tin\s+dung\s*:")
 _TPB_FIRST = re.compile(r"\(tpbank\)\s*:")                                    # "(TPBank): 08/12/26;15:15"
 
 
@@ -84,7 +86,8 @@ def _looks_tcb(fields: dict) -> bool:
 def _looks_ocb(fields: dict) -> bool:
     # The date line and the account line, on two lines or (the one-line layout) on one: joined, they read the same.
     lines = _folded_lines(f"{fields['subtitle']}\n{fields['body']}")
-    return bool(_OCB_HEAD.match(" ".join(lines[:2])))
+    head = " ".join(lines[:2])
+    return bool(_OCB_HEAD.match(head) or _OCB_CARD_HEAD.match(head))
 
 
 def _looks_tpb(fields: dict) -> bool:

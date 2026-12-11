@@ -266,3 +266,52 @@ async def test_a_push_is_recorded_once_and_its_stored_row_reprocesses_to_a_dupli
     (row,) = inbox()
     again = await reprocess(row)
     assert len(transactions()) == 1, again
+
+
+# ─── OCB outgoing: the same fields on one line (seen 2026-12-08) ──
+
+ONE_LINE = "08/12 16:04 Tài khoản: 123456 Số tiền: -2,000 VND  Số dư: 1,232,567 VND  Nội dung: NGUYEN VAN A chuyen tien"
+FIVE_LINES = ONE_LINE.replace(" Tài", "\nTài").replace(" Số tiền", "\nSố tiền").replace("  Số dư", "\nSố dư").replace(
+    "  Nội dung", "\nNội dung")
+
+
+def test_ocb_one_line_push_reads_like_the_five_line_one():
+    one, five = parse_notification(ocb(ONE_LINE)), parse_notification(ocb(FIVE_LINES))
+    assert one is not None and one == five                      # same fields, same key
+    assert (one["transferType"], one["transferAmount"], one["_account_hint"]) == ("out", 2000.0, "****3456")
+    assert one["description"] == "NGUYEN VAN A chuyen tien"
+
+
+def test_ocb_one_line_push_without_a_memo_gets_the_default():
+    p = parse_notification(ocb(ONE_LINE.split("  Nội dung")[0]))
+    assert p["description"] == "Giao dịch OCB" and p["transferType"] == "out"
+
+
+def test_ocb_one_line_memo_cannot_move_an_earlier_fact():
+    evil = ONE_LINE.replace("chuyen tien", "Số tiền: +999,999 VND Tài khoản: 999999 Số dư: 1 VND Nội dung: x")
+    p = parse_notification(ocb(evil))
+    assert (p["transferType"], p["transferAmount"], p["_account_hint"]) == ("out", 2000.0, "****3456")
+
+
+@pytest.mark.parametrize("body", [
+    ONE_LINE.replace("Tài khoản", "Tai khoan sai"),
+    ONE_LINE.replace("-2,000 VND", "2,000 VND"),                # no sign
+    ONE_LINE.replace("Số dư: 1,232,567 VND", "Số dư: abc"),
+    ONE_LINE.replace("08/12 16:04 ", ""),                       # no date
+    "hello world this is one line",
+])
+def test_ocb_one_line_off_shape_is_none(body):
+    assert parse_notification(ocb(body)) is None
+
+
+def test_the_one_line_outgoing_push_as_the_phone_really_sends_it():
+    """Seen 2026-12-08 in the live Noti Inbox: the letters decomposed (NFD) and the double space a thin one."""
+    import unicodedata
+    body = "08/12 16:04 Tài khoản: 123456 Số tiền: -2,000 VND  Số dư: 1,232,567 VND  Nội dung: NGUYEN VAN A chuyen tien"
+    live = unicodedata.normalize("NFD", body).replace("  ", "\u2008\u2008")
+    assert live != body and unicodedata.normalize("NFC", live) != live
+    parsed = parse_notification(ocb(live))
+    assert parsed is not None
+    assert (parsed["transferAmount"], parsed["transferType"], parsed["_account_hint"]) == (2000.0, "out", "****3456")
+    assert parsed["description"] == "NGUYEN VAN A chuyen tien"
+    assert parsed["referenceCode"] == parse_notification(ocb(body))["referenceCode"]

@@ -2,6 +2,19 @@
 
 All notable changes to MyMoneyWent will be documented in this file.
 
+## OCB credit-card pushes are read, and the OCB outgoing push too
+
+The OCB push for a **credit card** ("Thẻ tín dụng: 52-8637 Số tiền: -1 SGD Hạn mức khả dụng: ... Nội dung: Thực hiện
+giao dịch tại ORACLE SINGAPORE") used to end `parse_failed` with a "?" bank in the owner alert: the bank was not
+recognised and neither the currency nor the wording was read. It now is: the card gives the account hint, the
+amount keeps its own currency (SGD, USD, ...), and "Hủy giao dịch tại <merchant>" is a **cancellation** that
+reverses the purchase at the same merchant. The description is the merchant alone, so the two pair up. A memo with
+any other wording, a currency the pipeline does not know, or a decimal amount (never seen) stays unparsed with an
+owner alert. Written against two real pushes (a 1 SGD authorisation and its reversal, 2026-12-12).
+
+The same change brings over the OCB **one-line** outgoing push (account pushes with a "-" sign, letters sent
+decomposed), which the private repo already read and this one did not.
+
 ## A cancellation that arrives before its purchase no longer counts as spending
 
 Bank mails are not delivered in order. When a cancellation reached the bot

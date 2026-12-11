@@ -61,8 +61,8 @@ def test_a_typed_bank_hint_wins_over_what_the_push_looks_like():
     assert parse_notification(tcb) is None                     # read as OCB, which it is not: never re-routed
 
 
-def test_an_ocb_push_with_decomposed_letters_and_other_spaces_is_recognised():
-    path = FIXTURES / "ocb" / "001.json"
+def test_the_ocb_one_line_push_with_decomposed_letters_is_recognised():
+    path = FIXTURES / "ocb" / "002.json"
     payload = _payload(path, bank_hint="auto")
     payload["body"] = unicodedata.normalize("NFD", payload["body"]).replace(" ", " ", 2)
 
@@ -77,14 +77,6 @@ def test_the_first_line_may_arrive_in_the_subtitle():
     payload.update(subtitle=first, body=rest)
 
     assert detect_bank(payload) == "tpb"
-
-
-def test_the_ocb_one_line_layout_is_recognised_as_ocb():
-    """Recognised, so a push this parser cannot read yet is alerted under OCB, never read by another bank."""
-    payload = {"bank_hint": "auto", "title": "Thông báo biến động số dư", "subtitle": "",
-               "body": "08/12 16:04 Tài khoản: 123456 Số tiền: -2,000 VND  Số dư: 1,232,567 VND  Nội dung: x"}
-
-    assert detect_bank(payload) == "ocb"
 
 
 @pytest.mark.parametrize("title, body", [

@@ -1,0 +1,22 @@
+{
+  "payload": {
+    "platform": "ios",
+    "bank_hint": "auto",
+    "app_id": "",
+    "title": "Thông báo biến động số dư",
+    "subtitle": "",
+    "device_id": "fixture-device",
+    "client_version": "ios-shortcut-1",
+    "notif_key": "",
+    "body": "12/12 01:23 Thẻ tín dụng: 52-1234 Số tiền: +1 SGD  Hạn mức khả dụng: 18,776,969 VND  Nội dung: Hủy giao dịch tại ORACLE SINGAPORE",
+    "posted_at": "Dec 12, 2026 at 1:23 AM"
+  },
+  "expected": {
+    "amount": 1.0,
+    "direction": "in",
+    "currency": "SGD",
+    "transaction_date": "2026-12-12T01:23:00+07:00",
+    "account_hint": "****1234",
+    "cancellation": true
+  }
+}
