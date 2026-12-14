@@ -28,7 +28,7 @@ _PASSED_THROUGH = ("recorded", "cancellation", "duplicate", "excluded")
 # receipts, so a leaked token can aim forged debits at a card onboarded through email. Until the rebuild works in
 # place (its own slice, in the cashback engine), a notification books at most this many credit-card expenses a
 # Vietnam calendar day; more is left in the inbox as parse_failed (alerted) for a reprocess the next day. In memory,
-# in the one process Railway runs: a restart only loosens it. A person rarely pays more than a dozen times a day.
+# in the one process the deploy runs: a restart only loosens it. A person rarely pays more than a dozen times a day.
 CREDIT_EXPENSES_PER_DAY = 30
 _VN = pytz.timezone(TIMEZONE)
 _credit_expenses: dict = {}  # {Vietnam date: credit-card expenses sent on to the pipeline that day}; today only

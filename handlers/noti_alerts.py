@@ -8,7 +8,7 @@ forged flood with a leaked token, so it says so instead of "could not read"). Th
 row number, a time and counts: never notification text, which is attacker-controlled (whoever sends money
 writes the memo).
 
-Rate limits are kept in memory, in the one process Railway runs; a restart only loosens them. A slot is spent
+Rate limits are kept in memory, in the one process the deploy runs; a restart only loosens them. A slot is spent
 as soon as a send is attempted, even when every channel then fails: a dead channel must not be hit again by
 every notification that follows, and the notification itself stays in Noti Inbox with its status. Each alert
 returns True when at least one channel accepted it, and never raises: an alert must not turn a request whose

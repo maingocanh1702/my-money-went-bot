@@ -100,7 +100,7 @@ tx_write_lock = threading.RLock()
 def _get_spreadsheet():
     global _gc, _ss
     if _ss is None:
-        # Railway/cloud: dùng JSON string từ env var
+        # Cloud host (Railway, Dokploy, ...): dùng JSON string từ env var
         # Local: đọc từ file credentials.json
         if GOOGLE_CREDS_JSON:
             info  = json.loads(GOOGLE_CREDS_JSON)
@@ -3591,7 +3591,7 @@ def update_keyword_rule(row_num: int, *, keyword: str | None = None,
 # In-memory cache cho bot state — mỗi Telegram message trigger get_state(),
 # không cache sẽ tốn 1 sheet read mỗi message → dễ vượt quota khi user
 # tương tác liên tục (vd ấn nhiều button trong 1 phút).
-# Cache trust = process là single source of truth (Railway 1 dyno, 1 user),
+# Cache trust = process là single source of truth (1 process, 1 user),
 # nên get_state luôn đọc từ cache trừ khi state vừa được update.
 _state_cache: dict = {}  # chat_id (str) -> dict | None
 # Row location travels with the state value.  Once a message has loaded its
