@@ -9,7 +9,7 @@ tg/messenger side-effects stubbed; we assert ledger state + captured notices.
 """
 import pytest
 import pytz
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import sheets as sh
 from config import SHEETS as S
@@ -122,7 +122,9 @@ async def test_email_cc_out_of_order_earlier_time_wins(cc_world):
     # later-arriving but earlier-timestamp tx wins the daily slot.
     _seed_cc()
     tz = pytz.timezone("Asia/Ho_Chi_Minh")
-    today = datetime.now(tz)
+    # Yesterday: 09:00 and 15:00 today are ahead of the clock for part of the day,
+    # and an email dated after its receipt is refused (FT-007).
+    today = datetime.now(tz) - timedelta(days=1)
 
     def pl(amount, desc, hour):
         dt = today.replace(hour=hour, minute=0, second=0, microsecond=0)

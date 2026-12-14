@@ -309,7 +309,7 @@ EXTRA: dict[str, str] = {
     'sepay.handle_transaction.14': '💸 -{v}\n{v2}{description}\n\nTransaction recorded. Finish what you are doing, then send /pending to categorize.',
     'sepay.handle_transaction.15': '-{v}\n{v2}{description}\n\nWhich category is this?',
     'sepay.maybe_notify_cashback.1': '🎉 Spending threshold reached — cashback for this period is now active!',
-    'sepay.ask_cashback_learn.1': '💳 *{v}* · {v2}\n{v3} — merchant category (MCC) not recognized\n\nChoose a cashback group:',
+    'sepay.ask_cashback_learn.1': '💳 *{v}* · `{v2}`\n{v3} — merchant category (MCC) not recognized\n\nChoose a cashback group:',
     'sepay.ask_cashback_learn.2': '❌ No cashback',
     'sepay.ask_cashback_learn.3': '{v} — merchant category (MCC) not recognized',
     'sepay.ask_cashback_learn.4': 'Choose a cashback group:',

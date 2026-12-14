@@ -13,8 +13,10 @@ through the transaction pipeline (handlers/noti_process.py) and writes the
 outcome into the row's status. The phone gets the same 200 "accepted" for every
 outcome, or 503 to send it again; the outcome itself is only in the row and in
 the log line. A new row starts as "captured" with the note "processing" (it stays like that only when the run is
-cut off before the status update). Any other mode, "capture" included, stops at the stored row (note
-"capture_mode"): nothing is parsed and the pipeline is never called.
+cut off before the status update). A push that could become a transaction but arrives over a budget is stored
+"captured" with the note "deferred:<budget>" and recorded later by noti_selfheal (FT-005). Any other mode,
+"capture" included, stops at the stored row (note "capture_mode"): nothing is parsed and the pipeline is never
+called.
 """
 import hmac
 import json
@@ -62,24 +64,43 @@ RATE_WINDOW_SEC = 60.0
 # device), has fixed ceilings a minute, spent together or not at all:
 # - capture mode: TOKEN_LIMIT_PER_MIN stored notifications, as in Phase 0;
 # - process mode: PROCESS_TOKEN_LIMIT_PER_MIN stored notifications, of which at most PROCESS_LIMIT_PER_MIN can
-#   reach the pipeline (they parse or are shaped like a transaction), both checked before anything is stored.
+#   reach the pipeline (they parse or are shaped like a transaction), and of those at most INCOMING_LIMIT_PER_MIN
+#   incoming ones, all checked before anything is stored.
 # At those ceilings a leaked token spends, a minute, 36 reads + 24 writes with known bank accounts (3 transactions
 # and 3 other pushes; 60 and 40 percent), but 45 reads with accounts nobody onboarded and 48 with a credit card (75
-# and 80 percent), plus DROP_ROWS_PER_MIN dropped-OTP rows at 1 + 1 on their own budget. A bounded cost, not a free
-# one; the day ceilings below and in noti_process bound how long it lasts. Legitimate use is a few pushes an hour,
-# and more than 3 transactions in one minute is rare. Pushes with no amount never spend the transaction ceiling, but
-# they do share the token ceiling, so a burst of 6 of them holds a transaction back to the next minute. Over a
-# ceiling the phone gets 429 and must send again: the Android outbox does; an iOS Shortcut may not, and the bank's
-# email copy still records that transaction.
+# and 80 percent), plus DROP_ROWS_PER_MIN dropped-OTP rows and 2 x DEFERRED_ROWS_PER_MIN deferred rows, each at
+# 1 + 1 on its own budget. A bounded cost, not a free one; the day ceilings below and in noti_process bound how long
+# it lasts. Legitimate use is a few pushes an hour, and more than 3 transactions in one minute is rare. Pushes with
+# no amount never spend the transaction ceiling, but they do share the token ceiling; over it they get 429.
+#
+# FT-005: a push that can reach the pipeline is never refused for these ceilings. Anyone who knows an account number
+# can make the bank push "money in" to the owner's phone with 1,000d transfers, and the iOS Shortcut does not send a
+# refused push again, so a refusal would let a stranger silence the owner's real purchases (OCB card pushes have no
+# email copy). Over a ceiling such a push is STORED instead, as "captured" with the note "deferred:<budget>", gets the
+# answer every outcome gets, and noti_selfheal records it later at its own pace (the claim ledger makes that run
+# record it once). A stranger can only cause incoming pushes, so those may take at most INCOMING_LIMIT_PER_MIN of the
+# pipeline's minute and have their own day ceiling: outgoing ones (the owner's purchases) always keep room.
 TOKEN_LIMIT_PER_MIN = 10
 PROCESS_TOKEN_LIMIT_PER_MIN = 6
 PROCESS_LIMIT_PER_MIN = 3
+INCOMING_LIMIT_PER_MIN = 2
 # The minute ceilings alone would still let a leaked token push 3 x 1440 = 4320 fake transactions a day into the
 # Transactions tab, each fake debit also joining the pending_tx_queue held in one Bot State cell. Legitimate use is
-# a few dozen pushes a day at most, so what can reach the pipeline (as above) is also held to this many a Vietnam
-# calendar day, token-wide, checked with the minute ceilings (all spent or none). Over it the phone gets 429 with
-# Retry-After 3600 and nothing is stored. In memory like the others: a restart only loosens it.
+# a few dozen pushes a day at most, so what reaches the pipeline at once is also held to this many a Vietnam calendar
+# day, token-wide but for each direction on its own (FT-005: a stranger's credits must not use up the day of the
+# owner's debits), checked with the minute ceilings (all spent or none). Over it a push is deferred like above.
+# In memory like the others: a restart only loosens it.
 PROCESS_LIMIT_PER_DAY = 100
+# Deferred rows have their own ceilings for each direction, a minute and a Vietnam day: the hard limit on what a
+# leaked token can make the bot store now and record later. With the day ceiling above, one day's pushes become at
+# most 120 transactions per direction (100 at once, 20 deferred that noti_selfheal records at its own pace, each
+# costing what a live transaction does, at most 3 a minute while a round runs), against 100 in all before FT-005.
+# Legitimate traffic is deferred only in a burst (a third incoming push, or a fourth
+# transaction, in one minute), a few rows at most, so these sit well above it; a stranger's transfers reach only the
+# incoming ones. Over them the push is refused after all: 429 with Retry-After 60, or 3600 over the day, nothing
+# stored, and the owner is alerted once a day.
+DEFERRED_ROWS_PER_MIN = 3
+DEFERRED_ROWS_PER_DAY = 20
 DAY_LIMIT_RETRY_AFTER_SEC = 3600
 # Every request that carries the right token, accepted or not, also spends this outer budget BEFORE
 # its body is read: a rejected or OTP-dropped request still costs a JSON parse, a fold and a regex over
@@ -96,7 +117,7 @@ _MAX_TRACKED_KEYS = 512
 
 _hits: dict[str, deque] = {}
 _now = time.monotonic  # indirection so tests can move the clock
-_pipeline_per_day: dict = {}  # {Vietnam date: notifications that can reach the pipeline let in that day}; today only
+_per_day: dict = {}  # {(day budget, Vietnam date): notifications it let in that day}; today's only
 
 
 def _vn_today():
@@ -123,11 +144,12 @@ def _secret_usable() -> bool:
 
 def reset_rate_limits() -> None:
     _hits.clear()
-    _pipeline_per_day.clear()
+    _per_day.clear()
 
 
-def _over_budget(budget: dict) -> bool:
-    """Count one request in every window of `budget` ({key: limit}); True, and nothing counted, when any is full.
+def _over_budget(budget: dict) -> str:
+    """Count one request in every window of `budget` ({key: limit}); "" when all had room, else the first full key,
+    and then nothing is counted.
 
     Sliding one-minute windows kept in memory, in one process (the deploy starts a single uvicorn).
     A restart empties them, which only ever loosens a limit.
@@ -140,42 +162,70 @@ def _over_budget(budget: dict) -> bool:
         while window and now - window[0] >= RATE_WINDOW_SEC:
             window.popleft()
         if len(window) >= limit:
-            return True
+            return key
     for key in budget:
         _hits.setdefault(key, deque()).append(now)
     if len(_hits) > _MAX_TRACKED_KEYS:  # device ids are client-chosen: bound the memory
         for key in [k for k, w in _hits.items() if not w or now - w[-1] >= RATE_WINDOW_SEC]:
             del _hits[key]
-    return False
+    return ""
 
 
-def _rate_limited(device_id: str, processing: bool = False, to_pipeline: bool = False) -> bool:
-    """The budgets a notification spends before it is stored, all or none: NOTI_RATE_LIMIT_PER_MIN for this device
-    (requests without a device_id share one anonymous bucket); for the token as a whole TOKEN_LIMIT_PER_MIN in
-    capture mode or PROCESS_TOKEN_LIMIT_PER_MIN in process mode; and, when it can reach the transaction pipeline,
-    PROCESS_LIMIT_PER_MIN for the token as a whole as well."""
-    budget = {
+def _minute_budget(device_id: str, processing: bool) -> dict:
+    """The minute budgets every stored notification spends: NOTI_RATE_LIMIT_PER_MIN for this device (requests
+    without a device_id share one anonymous bucket), and for the token as a whole TOKEN_LIMIT_PER_MIN in capture mode
+    or PROCESS_TOKEN_LIMIT_PER_MIN in process mode."""
+    return {
         f"device:{device_id or '-'}": NOTI_RATE_LIMIT_PER_MIN,
         "token": PROCESS_TOKEN_LIMIT_PER_MIN if processing else TOKEN_LIMIT_PER_MIN,
     }
-    if to_pipeline:
-        budget["pipeline"] = PROCESS_LIMIT_PER_MIN
-    return _over_budget(budget)
 
 
-def _retry_after(device_id: str, processing: bool, to_pipeline: bool) -> int:
-    """0 when every budget this notification needs has room, and then all of them are spent; else the seconds the
-    phone should wait, and nothing is spent. The day ceiling is read first and counted last, after the minute
-    windows have counted, so it is spent only together with them."""
+def _rate_limited(device_id: str, processing: bool = False) -> bool:
+    """Spend the minute budgets of a notification that cannot reach the pipeline, all or none; True when one is full."""
+    return bool(_over_budget(_minute_budget(device_id, processing)))
+
+
+def _day_full(name: str, limit: int) -> bool:
+    return _per_day.get((name, _vn_today()), 0) >= limit
+
+
+def _count_day(name: str) -> None:
     today = _vn_today()
-    if to_pipeline and _pipeline_per_day.get(today, 0) >= PROCESS_LIMIT_PER_DAY:
+    for stale in [key for key in _per_day if key[1] != today]:
+        del _per_day[stale]
+    _per_day[(name, today)] = _per_day.get((name, today), 0) + 1
+
+
+def _pipeline_budget_full(device_id: str, lane: str) -> str:
+    """For a push that can reach the pipeline: spend what running it NOW costs, all or none. "" when spent; else the
+    budget that is full (nothing spent): "day_in" / "day_out", "device", "token", "pipeline" or "incoming".
+
+    The day ceiling of its direction is read first and counted last, after the minute windows have counted, so it is
+    spent only together with them. FT-005: incoming pushes also spend INCOMING_LIMIT_PER_MIN, so at least
+    PROCESS_LIMIT_PER_MIN - INCOMING_LIMIT_PER_MIN pipeline slots a minute stay for outgoing ones."""
+    day = f"day_{lane}"
+    if _day_full(day, PROCESS_LIMIT_PER_DAY):
+        return day
+    budget = {**_minute_budget(device_id, True), "pipeline": PROCESS_LIMIT_PER_MIN}
+    if lane == "in":
+        budget["incoming"] = INCOMING_LIMIT_PER_MIN
+    full = _over_budget(budget)
+    if full:
+        return "device" if full.startswith("device:") else full
+    _count_day(day)
+    return ""
+
+
+def _deferred_retry_after(lane: str) -> int:
+    """Spend one deferred row of this direction: 0 when it had room; else the seconds the phone should wait (its day
+    ceiling first, then its minute one), and nothing is spent."""
+    name = f"deferred_{lane}"  # its minute window and its day count
+    if _day_full(name, DEFERRED_ROWS_PER_DAY):
         return DAY_LIMIT_RETRY_AFTER_SEC
-    if _rate_limited(device_id, processing, to_pipeline):
+    if _over_budget({name: DEFERRED_ROWS_PER_MIN}):
         return int(RATE_WINDOW_SEC)
-    if to_pipeline:
-        spent = _pipeline_per_day.get(today, 0)
-        _pipeline_per_day.clear()
-        _pipeline_per_day[today] = spent + 1
+    _count_day(name)
     return 0
 
 
@@ -237,12 +287,17 @@ def _received_at() -> str:
     return datetime.now(pytz.timezone(TIMEZONE)).isoformat(timespec="seconds")
 
 
-def _inbox_values(fields: dict, received_at: str) -> dict:
+def _inbox_values(fields: dict, received_at: str, deferred_over: str = "") -> dict:
     # Every new row starts as "captured", and its note says why it may still be that way later: "processing" is a
     # run that was cut off half way (the status update never landed), "capture_mode" was stored on purpose and was
     # never meant to become a transaction. An EMPTY note on a captured row therefore only means a Phase 0 sample.
     # noti_reprocess tells the three apart: it re-runs the first, and leaves the other two alone unless asked.
-    note = "processing" if NOTI_MODE == "process" else "capture_mode"
+    # "deferred:<budget>" (FT-005) was stored over a budget without running: noti_reprocess counts any note but
+    # capture_mode and "" as a cut-off run, so the bot's own retry (noti_selfheal) and the owner's script record it.
+    if deferred_over:
+        note = f"deferred:{deferred_over}"
+    else:
+        note = "processing" if NOTI_MODE == "process" else "capture_mode"
     return {**fields, "received_at": received_at, "status": "captured", "note": note}
 
 
@@ -250,8 +305,9 @@ _TEXT_FIELDS = ("title", "subtitle", "body")
 
 
 def _masked(stored: dict) -> dict:
-    """The fields as stored: every run of 8+ digits (an account number) cut to its last 4, in every field but
-    platform (an enum). A macro that maps the text to the wrong key must not put an account number in the sheet.
+    """The fields as stored: every run of 8+ digits (an account number), written together or in groups (FT-034), cut
+    to its last 4, in every field but platform (an enum). A macro that maps the text to the wrong key must not put
+    an account number in the sheet.
 
     Applied to the TRUNCATED fields, never before the cut: a run that the cut splits must be masked the same way
     here as when noti_reprocess re-reads the row, or the reprocess would hash another reference and record the
@@ -260,12 +316,17 @@ def _masked(stored: dict) -> dict:
     return {name: value if name == "platform" else mask_long_digit_runs(value) for name, value in stored.items()}
 
 
-def _can_reach_pipeline(parse_input: dict, received_at: str) -> bool:
-    """Whether process mode would hand this notification to the pipeline, or alert on it: it parses, or it is shaped
-    like a transaction. Pure, so it is known before anything is stored or spent. The shape goes first: it is the
-    cheaper test, and a parse that fails logs its reason (again when process_notification parses for real)."""
+def _pipeline_lane(parse_input: dict, received_at: str) -> str | None:
+    """Which direction's budgets this notification spends in process mode, known before anything is stored or spent
+    (FT-005): "out" when it parses as an outgoing transaction; "in" when it parses as an incoming one, or does not
+    parse but is shaped like a transaction (its direction is unknown, and a stranger's transfer can produce it);
+    None when it cannot reach the pipeline. Pure; a parse that fails logs its reason (again when
+    process_notification parses for real)."""
     payload = {**parse_input, "received_at": received_at}
-    return is_transaction_shaped_notification(payload) or parse_notification(payload) is not None
+    parsed = parse_notification(payload)
+    if parsed is not None:
+        return "out" if parsed.get("transferType") == "out" else "in"
+    return "in" if is_transaction_shaped_notification(payload) else None
 
 
 def _drop_label(value: str) -> str:
@@ -367,15 +428,23 @@ async def _ingest(request: Request, seen: dict) -> tuple[str, JSONResponse]:
     # the same posted_at and bank_hint and lands on the same reference.
     parse_input = {**masked, **{name: stored[name] for name in _TEXT_FIELDS}}
     processing = NOTI_MODE == "process"  # capture, or a value nobody defined: never record from an unknown mode
-    to_pipeline = processing and _can_reach_pipeline(parse_input, received_at)
+    lane = _pipeline_lane(parse_input, received_at) if processing else None
     # Keyed on the stored (capped, unmasked) device_id: the raw one can be 16 KB of client-chosen text.
-    retry_after = _retry_after(stored["device_id"], processing, to_pipeline)
-    if retry_after:
-        return "rate_limited", _reply(429, headers={"Retry-After": str(retry_after)}, error="rate limited")
+    device_id = stored["device_id"]
+    deferred_over = ""  # FT-005: the full budget a push that can reach the pipeline is stored over, without running
+    if lane is None:
+        if _rate_limited(device_id, processing):
+            return "rate_limited", _reply(429, headers={"Retry-After": "60"}, error="rate limited")
+    else:
+        deferred_over = _pipeline_budget_full(device_id, lane)
+        retry_after = _deferred_retry_after(lane) if deferred_over else 0
+        if retry_after:
+            await noti_alerts.alert_push_refused()
+            return "rate_limited", _reply(429, headers={"Retry-After": str(retry_after)}, error="rate limited")
 
-    values = _inbox_values(masked, received_at)
+    values = _inbox_values(masked, received_at, deferred_over)
     try:
-        # Off the event loop: on a Sheets 429 the shared client sleeps up to 15 s,
+        # Off the event loop: on a Sheets 429 the shared client sleeps up to 3 s,
         # and a frozen loop would stall SePay, email and Telegram with it.
         row_number = await run_in_threadpool(sh.append_noti_inbox_row, values)
     except Exception as exc:
@@ -386,6 +455,13 @@ async def _ingest(request: Request, seen: dict) -> tuple[str, JSONResponse]:
     if not processing:
         await enforce_inbox_row_cap(row_number)
         return "captured", _reply(200, status="captured")
+    if deferred_over:
+        # Stored, not run: the bot records it by itself later (it waits out the 10 minutes noti_reprocess leaves a
+        # captured row alone), so the phone gets the answer every outcome gets and has nothing to send again.
+        await enforce_inbox_row_cap(row_number)
+        noti_selfheal.request_sweep(noti_selfheal.DEFERRED_DELAY)
+        await noti_alerts.alert_push_deferred(deferred_over)
+        return "deferred", _reply(200, status="accepted")
 
     result = await noti_process.process_notification(parse_input, received_at)
     # The alert names the bank the push was read as: a Shortcut for every bank sends bank_hint "auto".

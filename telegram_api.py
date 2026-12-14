@@ -1,10 +1,18 @@
 import httpx
-from config import BOT_TOKEN, CHAT_ID
+from config import BOT_TOKEN, CHAT_ID, TELEGRAM_PROTECT_CONTENT
 from i18n.core import t as _tr
 
 BASE = f"https://api.telegram.org/bot{BOT_TOKEN}"
 
 _client = httpx.AsyncClient(timeout=10)
+
+# FT-011: protect_content stops the bot's messages being forwarded out of the
+# chat, so a leaked BOT_TOKEN cannot forward the owner's history to itself;
+# previews stay off so a link in a memo or merchant name never fetches a card
+# from that site. editMessageText has no protect_content: an edited message
+# keeps the protection it was sent with.
+_NO_PREVIEW = {"link_preview_options": {"is_disabled": True}}
+_SEND_OPTIONS = {**({"protect_content": True} if TELEGRAM_PROTECT_CONTENT else {}), **_NO_PREVIEW}
 
 
 async def _post_with_md_fallback(endpoint: str, payload: dict, label: str):
@@ -45,6 +53,7 @@ async def send_text(text: str, chat_id: str = None):
         "chat_id":    chat_id,
         "text":       text,
         "parse_mode": "Markdown",
+        **_SEND_OPTIONS,
     }
     return await _post_with_md_fallback("sendMessage", payload, "sendText")
 
@@ -55,7 +64,9 @@ async def send_with_buttons(text: str, inline_keyboard: list, chat_id: str = Non
         "chat_id":      chat_id,
         "text":         text,
         "parse_mode":   "Markdown",
-        "reply_markup": {"inline_keyboard": inline_keyboard},
+        # One over-long button makes Telegram refuse the whole message (FT-028).
+        "reply_markup": {"inline_keyboard": fit_callback_data(inline_keyboard)},
+        **_SEND_OPTIONS,
     }
     return await _post_with_md_fallback("sendMessage", payload, "sendWithButtons")
 
@@ -75,9 +86,10 @@ async def edit_message(
         "message_id": message_id,
         "text":       text,
         "parse_mode": "Markdown",
+        **_NO_PREVIEW,
     }
     if inline_keyboard is not None:
-        payload["reply_markup"] = {"inline_keyboard": inline_keyboard}
+        payload["reply_markup"] = {"inline_keyboard": fit_callback_data(inline_keyboard)}
     return await _post_with_md_fallback("editMessageText", payload, "editMessage")
 
 
@@ -163,7 +175,7 @@ def build_bucket_buttons(buckets: list[dict], prefix: str, include_new: bool = F
         rows.append([{"text": transfer_button_text(), "callback_data": f"{prefix}_xfer"}])
     if include_new:
         rows.append([{"text": "➕ New category", "callback_data": f"{prefix}_new"}])
-    return rows
+    return fit_callback_data(rows)
 
 
 def build_sub_buttons(subs: list[dict], prefix: str) -> list[list]:
@@ -171,4 +183,29 @@ def build_sub_buttons(subs: list[dict], prefix: str) -> list[list]:
         {"text": s["label"], "callback_data": f"{prefix}_{s['key']}"}
         for s in subs
     ]
-    return [buttons[i:i+2] for i in range(0, len(buttons), 2)]
+    return fit_callback_data([buttons[i:i+2] for i in range(0, len(buttons), 2)])
+
+
+CALLBACK_DATA_MAX_BYTES = 64
+
+
+def fit_callback_data(rows: list[list]) -> list[list]:
+    """Drop buttons whose callback_data is over Telegram's 64-byte limit.
+
+    Telegram refuses the WHOLE message for one such button, so a long
+    owner-typed sub key used to take the entire picker with it (FT-028).
+    Under pytest this raises instead: a builder that can overflow must fail
+    loudly in tests, while production still sends the other buttons.
+    """
+    import os
+    kept = []
+    for row in rows:
+        ok = [b for b in row if len(str(b.get("callback_data", "")).encode()) <= CALLBACK_DATA_MAX_BYTES]
+        if len(ok) < len(row):
+            too_long = [b["callback_data"] for b in row if b not in ok]
+            if "PYTEST_CURRENT_TEST" in os.environ:   # set by pytest, never by deploys
+                raise ValueError(f"callback_data over {CALLBACK_DATA_MAX_BYTES} bytes: {too_long}")
+            print(f"[telegram] button dropped, callback_data over {CALLBACK_DATA_MAX_BYTES} bytes: {too_long}")
+        if ok:
+            kept.append(ok)
+    return kept

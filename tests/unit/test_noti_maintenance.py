@@ -127,14 +127,14 @@ async def trigger(path, *, secret=None, bearer=None):
 
 @pytest.mark.parametrize("path", ["/trigger/noti-inbox-maintenance", "/trigger/daily-recap"])
 async def test_a_cron_call_without_the_secret_is_refused_and_starts_nothing(cron, path):
-    for credentials in ({}, {"secret": "wrong"}, {"bearer": "wrong"}, {"bearer": CRON + "x"}):
+    for credentials in ({}, {"secret": "wrong"}, {"secret": CRON}, {"bearer": "wrong"}, {"bearer": CRON + "x"}):
         response = await trigger(path, **credentials)
         assert response.status_code == 403, credentials
         assert response.json() == {"error": True, "message": "invalid cron secret"}
     assert cron == []
 
 
-@pytest.mark.parametrize("credentials", [{"bearer": CRON}, {"secret": CRON}])
+@pytest.mark.parametrize("credentials", [{"bearer": CRON}])
 @pytest.mark.parametrize("path, started", [
     ("/trigger/noti-inbox-maintenance", ["maintenance"]),
     ("/trigger/daily-recap", ["maintenance", "recap"]),     # decision 5: the recap route runs retention too

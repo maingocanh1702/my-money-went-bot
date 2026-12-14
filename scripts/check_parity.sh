@@ -50,6 +50,11 @@ EXPECTED_DIVERGENCE=(
   test_noti_reconcile.py                # same
   test_noti_timing_report.py            # same
   test_noti_reprocess.py                # placeholder hostname from the privacy guard's allowlist here
+  test_sec_r1_email.py                  # same guarantees, exercised through the Cake parser only
+  test_sec_r1_ops.py                    # skips the Dockerfile test (no Dockerfile here); finds the curl step past the placeholder guard
+  test_sec_r1_pipeline.py               # synthetic SePay key from the privacy guard's allowlist here
+  test_sec_r1_state.py                  # same
+  test_google_apps_script.cjs           # Cake as the second bank, no Hang Seng sender
 )
 
 echo "public : $(git rev-parse --short HEAD)"

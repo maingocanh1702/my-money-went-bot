@@ -555,3 +555,27 @@ async def test_zalo_allocate_clones_previous_month_before_defaults(
     assert [b["id"] for b in buckets] == ["food"]
     assert "Food" in sent[0]
     assert "Daily Spending" not in sent[0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [400, 429, 502])
+async def test_zalo_send_failure_never_carries_the_bot_token(monkeypatch, status):
+    """FT-009: raise_for_status() put the request URL in its message, and the URL
+    holds ZALO_BOT_TOKEN, so every caller that printed the error (about fifteen
+    sites, plus tracebacks) wrote the token into the container logs. A stranger
+    could reach the path by messaging the bot while Zalo refused the replies."""
+    import httpx
+    import messenger
+
+    token = "123456789:ZALO-SECRET-TOKEN-VALUE"
+    monkeypatch.setattr(messenger, "ZALO_BOT_TOKEN", token)
+
+    async def refuse(self, url, **kwargs):
+        return httpx.Response(status, json={"ok": False}, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", refuse)
+    with pytest.raises(Exception) as caught:
+        await messenger.send_text("hi", channel="zalo", recipient_id="chat-1")
+    assert token not in str(caught.value)
+    assert token not in repr(caught.value)
+    assert str(status) in str(caught.value)

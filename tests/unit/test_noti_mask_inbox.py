@@ -48,7 +48,7 @@ def test_plan_lists_only_the_rows_and_columns_that_change():
     ("1234567", "1234567"),                      # 7 digits: not a run of 8
     ("12345678", "****5678"),                    # 8 digits: masked, last 4 kept
     ("ref 123456789012", "ref ********9012"),
-    ("1903 1234 5678", "1903 1234 5678"),        # separated groups of 4: no run of 8
+    ("1903 1234 5678", "**** **** 5678"),        # FT-034: groups joined by a space are one number, masked too
     ("+ VND 10,000,000", "+ VND 10,000,000"),    # an amount with separators is never a run
     ("so du 10000000 VND", "so du ****0000 VND"),   # a separator-less amount of 8+ digits IS masked: the literal rule
     ("****1111", "****1111"), ("******1111", "******1111"),

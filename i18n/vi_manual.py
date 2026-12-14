@@ -34,4 +34,9 @@ EXTRA: dict[str, str] = {
         "VD: `5262 TMDT` (rate kế thừa, không giới hạn)\n\n"
         "Gõ `done` khi xong."
     ),
+    'main.tg_cmd_pending.dropped': '⚠️ Tối đa {n} giao dịch cũ hơn không còn nằm trong /pending. Chúng vẫn chưa được phân loại (Confirmed = FALSE) trong tab Transactions: lọc cột đó trong sheet, hoặc dùng /recat <số dòng>.\n\n',
+    # Overspend recap without the reply invitation: sent where a flow is open,
+    # so the reply would not reach the excuse handler (FT-017, MSG-8).
+    'reports.daily_recap.over': '🌙 *Kết thúc ngày — {v}*\n\nDaily spending: *{v2}* ({pct}% of limit)\nVượt *{v3}* so với cap ngày.',
+    'reports.daily_recap.over_zalo': 'Kết thúc ngày — {v}\n\nDaily spending: {v2} ({pct}% of limit)\nVượt {v3} so với cap ngày.',
 }

@@ -134,6 +134,13 @@ def _seed_tcb(*hints):
         _seed_account(account_id=f"tcb_{hint[-4:]}", source=f"email_tcb:{hint}")
 
 
+def _seed_one_account_for_all_families():
+    """One TCB account that every family's copy resolves to: SePay by its number, email and noti
+    by the last four. The dedup no longer pairs copies booked to two accounts (FT-015)."""
+    _seed_tcb("****1111")
+    sh.add_source_key_to_account("tcb_1111", "sepay:1903999888")
+
+
 # ─── The family ─────────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("label, family", [
@@ -188,8 +195,7 @@ def test_find_recent_duplicate_pairs_only_another_family(world, row_key, source,
     ("noti", "email"), ("email", "noti"), ("noti", "sepay"), ("sepay", "noti"),
 ])
 async def test_one_transaction_seen_by_two_families_is_one_row(world, first, second):
-    _seed_account()                        # the SePay account, sepay:1903999888
-    _seed_tcb("****1111")
+    _seed_one_account_for_all_families()
     when = _now()
 
     first_outcome = await _send(first, when)
@@ -214,8 +220,7 @@ async def test_one_transaction_seen_by_two_families_is_one_row(world, first, sec
 
 @pytest.mark.parametrize("first, age", [("email", timedelta(days=2)), ("sepay", timedelta(minutes=5))])
 async def test_a_late_push_pairs_with_a_copy_recorded_sixty_rows_earlier(world, first, age):
-    _seed_account()
-    _seed_tcb("****1111")
+    _seed_one_account_for_all_families()
     when = _now() - age                   # SePay's own window is 10 minutes, so its copy is recent
     assert await _outcome(first, when) == RECORDED
     _unrelated_rows()
@@ -231,8 +236,7 @@ async def test_a_late_push_pairs_with_a_copy_recorded_sixty_rows_earlier(world, 
 
 @pytest.mark.parametrize("late", ["email", "sepay"])
 async def test_a_late_email_or_sepay_copy_pairs_with_an_old_noti_row(world, late):
-    _seed_account()
-    _seed_tcb("****1111")
+    _seed_one_account_for_all_families()
     when = _now() - timedelta(minutes=5)
     assert await sepay.handle_trusted_noti_transaction(_noti(when=when)) == RECORDED
     _unrelated_rows()
@@ -253,8 +257,7 @@ async def test_email_and_sepay_keep_their_fifty_row_reach_counted_without_noti_r
     """Those two copies land minutes apart, and past the last 50 rows they were
     never compared. A burst of notifications in between (a busy hour, or forged
     with a leaked NOTI_SECRET) must not push the first copy out of reach."""
-    _seed_account()
-    _seed_tcb("****1111")
+    _seed_one_account_for_all_families()
     when = _now() - timedelta(minutes=5)
     assert await _outcome(first, when) == RECORDED
     _unrelated_rows(between, family)
@@ -697,7 +700,8 @@ async def test_a_notification_is_never_checked_against_the_sepay_secret(world, m
     assert await sepay.handle_trusted_noti_transaction(_noti()) == RECORDED
 
 
-async def test_a_retry_spanning_the_sepay_identity_upgrade_is_a_same_ref_duplicate(world):
+async def test_a_retry_spanning_the_sepay_identity_upgrade_is_a_same_ref_duplicate(world, monkeypatch):
+    monkeypatch.setattr(sepay, "SEPAY_LEGACY_REF_LOOKUP", True)   # opt-in since FT-029
     _seed_account()
     when = _now().strftime("%Y-%m-%dT%H:%M:%S")
     await sepay.handle_sepay_webhook(_sepay_payload(ref="FT99", when=when))

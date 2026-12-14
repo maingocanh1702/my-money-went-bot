@@ -17,9 +17,10 @@ from handlers.cashback_engine import compute_cashback
 from utils import resolve_separators
 from i18n.core import t as _tr
 
+# Sheets only: nothing here calls the Drive API (open_by_key is a Sheets call),
+# so a leaked key should not carry Drive access with it.
 SCOPES = [
     "https://www.googleapis.com/auth/spreadsheets",
-    "https://www.googleapis.com/auth/drive",
 ]
 
 _gc = None
@@ -43,9 +44,28 @@ class QuotaBackoffHTTPClient(HTTPClient):
     """
 
     _QUOTA_STATUS = 429
-    _RETRY_DELAYS = (1, 2, 4, 8)
+    # FT-018: time.sleep runs on the event loop, so every second here stalls
+    # every webhook, Telegram update and push behind it. 1+2+4+8 s froze the bot
+    # for up to 15 s per call; a quota minute does not refill in that time
+    # anyway, and every sender retries a 503. At most 3 s in total.
+    _RETRY_DELAYS = (1, 2)
+    # FT-018: gspread passes timeout=None to requests, so one Sheets call that
+    # never answers blocked the event loop for good. (connect, read) seconds.
+    _TIMEOUT = (5, 20)
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.set_timeout(self._TIMEOUT)
 
     def request(self, *args, **kwargs):
+        # Every cell write is RAW: Sheets stores the value as given and never
+        # parses it as typed input (no formula, no number/date re-typing of slugs
+        # or owner text). gspread's update_cell always asks for USER_ENTERED, so
+        # the rule lives here, in the one client every Worksheet uses.
+        for key in ("params", "json"):
+            body = kwargs.get(key)
+            if isinstance(body, dict) and "valueInputOption" in body:
+                kwargs[key] = {**body, "valueInputOption": "RAW"}
         for attempt in range(len(self._RETRY_DELAYS) + 1):
             try:
                 return super().request(*args, **kwargs)
@@ -624,13 +644,21 @@ def get_parent_from_sheet(row_num: int) -> str:
     return ws.cell(row_num, 11).value or ""
 
 
+# FT-028: generated ids ride in callback_data, and Telegram refuses a button
+# (fit_callback_data then drops it) past 64 bytes. The longest is
+# `mg_csdel_<bucket>.<key>`: 9 + 30 + 1 + 24. Applied where ids are created;
+# ids already in the sheet are left as they are.
+BUCKET_ID_MAX = 30
+SUB_KEY_MAX = 24
+
+
 def save_custom_sub(bucket_id: str, label: str):
     import unicodedata, re
     # normalize key
     key = unicodedata.normalize("NFD", label.lower())
     key = re.sub(r"[\u0300-\u036f]", "", key)
-    key = re.sub(r"[^a-z0-9_]", "", key)
-    
+    key = re.sub(r"[^a-z0-9_]", "", key)[:SUB_KEY_MAX]
+
     ws = _sheet(S.SUBCATEGORY)
     rows = ws.get_all_values()[1:]
     for r in rows:
@@ -885,9 +913,17 @@ def _reset_orphan_cache() -> None:
         _orphan_cache["notices"] = {}
 
 
-def _orphan_entry(ref, source, occurred_at, amount, currency, description) -> dict | None:
+def _orphan_entry(ref, source, occurred_at, amount, currency, description, recorded_at) -> dict | None:
     occurred = _parse_local_datetime(occurred_at)
     if occurred is None:
+        return None
+    # FT-007: a reversal is reported after it happens. A notice dated later than
+    # the moment it was recorded is not anyone's reversal; kept, it would cancel
+    # the next real purchase it matched. That holds for one already in the tab.
+    # The same clock tolerance as the email/noti date check in handlers/sepay.py.
+    from handlers.parse_utils import POSTED_AT_MAX_AHEAD
+    recorded = _parse_local_datetime(recorded_at)
+    if recorded is None or occurred > recorded + POSTED_AT_MAX_AHEAD:
         return None
     try:
         amt = _parse_amount(amount)
@@ -908,7 +944,8 @@ def _orphan_note_recorded(*, ref_code, source, occurred_at, amount, currency,
         if not _orphan_cache["primed"]:
             return          # priming reads the tab, this line included
         if reason == "cancellation_no_match":
-            entry = _orphan_entry(ref_code, source, occurred_at, amount, currency, description)
+            entry = _orphan_entry(ref_code, source, occurred_at, amount, currency, description,
+                                  datetime.now(pytz.timezone(TIMEZONE)))   # the line was just written
             if entry and entry["ref_code"]:
                 _orphan_cache["notices"][entry["ref_code"]] = entry
         elif reason == "cancellation_applied_late":
@@ -938,7 +975,7 @@ def _prime_orphan_cache() -> bool:
         ref = str(r[3]).strip()
         if not ref or ref in consumed:
             continue
-        entry = _orphan_entry(ref, r[2], r[1], r[4], r[5], r[8])
+        entry = _orphan_entry(ref, r[2], r[1], r[4], r[5], r[8], r[0])
         if entry and entry["occurred_dt"] >= horizon:
             notices[ref] = entry
     with _orphan_lock:
@@ -1262,7 +1299,7 @@ def read_noti_inbox() -> list[dict]:
 
 
 def find_recent_duplicate(amount: float, tx_type: str, tx_date: str, currency: str = "VND",
-                          *, source: str = "") -> bool:
+                          *, source: str = "", account_id: str = "") -> bool:
     """Whether this looks like the SAME real transaction already recorded from ANOTHER source family.
 
     A bank transfer can reach the bot two or three times — from SePay, from the
@@ -1274,10 +1311,18 @@ def find_recent_duplicate(amount: float, tx_type: str, tx_date: str, currency: s
     coffees of the same price, on the same card, in the same minute are two
     transactions, and SePay gives each its own id; treating them as one loses
     real money. So a row whose source family matches `source` is skipped.
-    An empty source on either side means *unknown*, and unknown never blocks —
-    the same fail-open bias the exception handler below already takes.
+    An empty source on either side means *unknown*, and unknown never blocks.
 
-    Currency is compared so HKD 300 and VND 300 do not pair.
+    Rows that cannot be read at all are different: answering "not a duplicate"
+    then records the same purchase twice, so the check raises
+    RetryableTransactionClaimError and the sender retries (FT-013).
+
+    Currency is compared so HKD 300 and VND 300 do not pair. So is the account
+    (column Q): two rows booked to two different accounts are two purchases,
+    paid with two cards or from two banks, however alike the amount and time
+    (FT-015: a Cake card lunch and a TCB debit of the same 85,000 two minutes
+    apart became one row). An empty account on either side is unknown, and
+    pairs as before.
 
     How far back: an email and its SePay copy land minutes apart, so that pair
     is looked for in the last DEDUP_LOOKBACK_ROWS rows, as it always was, with
@@ -1293,6 +1338,13 @@ def find_recent_duplicate(amount: float, tx_type: str, tx_date: str, currency: s
     """
     try:
         rows = _get_tx_rows()
+    except Exception as e:
+        # Fail closed: every sender retries a 503 (SePay, the Apps Script, the noti
+        # self-heal), while a wrong "not a duplicate" writes a second row.
+        print(f"[dedup] rows unreadable (refusing, retryable): {type(e).__name__}")
+        raise RetryableTransactionClaimError("cross-source dedup could not read the rows") from e
+
+    try:
         if not rows:
             return False
 
@@ -1303,6 +1355,7 @@ def find_recent_duplicate(amount: float, tx_type: str, tx_date: str, currency: s
         norm_type = _normalize_type(tx_type)
         new_cur = (currency or "VND").upper().strip() or "VND"
         new_source = source_family(source)
+        new_account = (account_id or "").strip()
         non_noti_seen = 0    # rows that are not noti rows, this one included
 
         # Newest first, so the recent rows are checked before any older one.
@@ -1344,17 +1397,28 @@ def find_recent_duplicate(amount: float, tx_type: str, tx_date: str, currency: s
                     continue
                 diff = abs((new_dt - row_dt).total_seconds())
                 if diff < DEDUP_WINDOW_SEC:
+                    # FT-015: booked to another account → another purchase (docstring).
+                    # Logged: one real account split across two Accounts rows would
+                    # now record every copy twice, and this line is how that shows.
+                    row_account = str(row[16] if len(row) > 16 else "").strip()
+                    if new_account and row_account and row_account != new_account:
+                        print(f"[dedup] cross-source pair kept: accounts differ "
+                              f"({new_account} vs {row_account}) row={index + 2} diff={diff:.0f}s")
+                        continue
                     print(f"[dedup] cross-source duplicate: {new_cur} "
                           f"type={tx_type} source={new_source} vs {row_source} "
                           f"row={index + 2} diff={diff:.0f}s")
                     return True
-            except (ValueError, IndexError):
+            except Exception:
+                # One row that cannot be compared (e.g. a date that overflows) is
+                # skipped; it must not block every event that matches its amount.
                 continue
 
         return False
 
     except Exception as e:
-        print(f"[dedup] check error (fail-open): {e}")
+        # The rows were read; this event itself could not be compared.
+        print(f"[dedup] check error (not a duplicate): {type(e).__name__}")
         return False
 
 
@@ -2622,15 +2686,72 @@ def add_mcc_maps_bulk(specs: list[dict]) -> int:
 def match_mcc(description: str) -> dict | None:
     """Infer MCC from a transaction description. Longest matching pattern wins
     (more specific), mirroring match_keyword_rule. Case/diacritics-insensitive."""
+    mcc_map = get_mcc_map()
+    i, _ = _longest_hit([m["pattern"] for m in mcc_map], description)
+    return mcc_map[i] if i >= 0 else None
+
+
+def exact_pattern(key: str) -> str:
+    """How a rule learned from ONE transaction is stored: its merchant key in quotes.
+
+    FT-030: a tap on one transaction speaks for that merchant only. Stored bare,
+    the key was a substring rule, so one "Không hoàn" on "GRAB X SHOP" (key "grab")
+    also excluded every Grab ride. Quoted, _longest_hit matches it only against a
+    description whose own key is exactly this one.
+    """
+    return f'"{key}"' if key else ""
+
+
+def _longest_hit(patterns: list[str], description: str) -> tuple[int, int]:
+    """(index, length) of the pattern that matches most of `description`; (-1, 0) if none.
+
+    A bare pattern — seeded, typed by the owner, or learned before FT-030 — is a
+    substring, as it always was. A quoted one (exact_pattern) matches only when the
+    description's merchant key is exactly the quoted text.
+    """
     desc = _normalize_for_match(description)
     if not desc:
-        return None
-    best, best_len = None, 0
-    for m in get_mcc_map():
-        p = m["pattern"]
-        if p and p in desc and len(p) > best_len:
-            best, best_len = m, len(p)
-    return best
+        return -1, 0
+    key = extract_keyword_from_description(description, specific=True)
+    best, best_len = -1, 0
+    for i, p in enumerate(patterns):
+        if len(p) > 2 and p[0] == p[-1] == '"':
+            n = len(key) if p[1:-1] == key else 0
+        else:
+            n = len(p) if p and p in desc else 0
+        if n > best_len:
+            best, best_len = i, n
+    return best, best_len
+
+
+# FT-030: payment gateways and wallets that stand in front of the real merchant in
+# a card descriptor ("PAYOO*SIEUTHIABC_1234", "VNP*SHOPABC", "MOMO*...",
+# "GOOGLE *YouTube"). Taken as the keyword, one tap labelled or excluded every
+# merchant behind the gateway.
+_GATEWAY_PREFIXES = frozenset({
+    "payoo", "vnp", "vnpay", "momo", "zalopay", "zlp", "shopeepay", "airpay",
+    "onepay", "google", "paypal",
+})
+
+# FT-030: what the parsers write when a mail or push names no merchant, spelled as
+# they write it. One tap on such a row would reach every purchase recorded the same
+# way, so it learns nothing. Listed here because sheets.py imports no handler; keep
+# in step with:
+#   "Giao dịch TCB"       email_parser._parse_tcb, noti_parser_tcb.DEFAULT_DESCRIPTION
+#   "Giao dịch Cake"      email_parser._parse_cake (no "Tại:" and no "Giao dịch:" line)
+#   "Thanh toán …"        email_parser._parse_cake: the "Giao dịch:" line, used when there
+#                         is no "Tại:" — "Thanh toán thẻ qua ECOM" (tests/unit/
+#                         test_cake_cancellation.py), and the POS, QR, online kinds the
+#                         parser names
+#   "Giao dịch TPB/OCB"   noti_parser_tpb / noti_parser_ocb DEFAULT_DESCRIPTION
+#   "Hang Seng transfer"  email_parser._parse_hangseng (no title line)
+#   "Không có mô tả"      sepay._handle_transaction (no description, no content)
+_PARSER_FALLBACK_DESCRIPTIONS = frozenset(_normalize_for_match(d) for d in (
+    "Giao dịch TCB", "Giao dịch Cake", "Giao dịch TPB", "Giao dịch OCB",
+    "Thanh toán thẻ qua ECOM", "Thanh toán POS", "Thanh toán QR", "Thanh toán online",
+    "Hang Seng transfer", "Không có mô tả",
+))
+
 
 def extract_keyword_from_description(description: str, specific: bool = False) -> str:
     """Extract keyword from a tx description for MCC pattern matching.
@@ -2646,24 +2767,35 @@ def extract_keyword_from_description(description: str, specific: bool = False) -
       "SHOPEE FOOD ORDER 456" → "shopee food"
       "GRAB FOOD MERCHANT"    → "grab food"
       "SHOPEE 2024123456 VN"  → "shopee" (only 1 alpha token)
+    FT-030: a leading "GIAO DICH" / "THANH TOAN" and then one gateway name are
+    skipped, so the key names the merchant behind them; with no merchant left it is "":
+      "PAYOO*SIEUTHIABC_1234 TP HCM VN" → "sieuthiabc" / "sieuthiabc hcm"
+      "Giao dich Highlands"             → "highlands"
+      "THANH TOAN QR MOMO"              → ""
+    A parser's stand-in for a missing memo (_PARSER_FALLBACK_DESCRIPTIONS) names no
+    merchant either: "".
     """
     import re
     desc = description.strip()
-    if not desc:
+    if not desc or " ".join(_normalize_for_match(desc).split()) in _PARSER_FALLBACK_DESCRIPTIONS:
         return ""
     tokens = re.split(r'[\s*/\-_.,;:!@#$%^\&()+=]+', desc)
     alpha_tokens = []
     for tok in tokens:
-        cleaned = re.sub(r'[^a-zA-Z\u00C0-\u024F]', '', tok)
+        # Normalised BEFORE the letter filter, so NFC and NFD spell one key: filtered
+        # first, NFC "dịch" lost its "ị" (U+1ECB, outside the range) and NFD kept it.
+        # The key is stored in the sheet since FT-030. Letters only, as before.
+        cleaned = re.sub(r'[^a-z\u00C0-\u024F]', '', _normalize_for_match(tok))
         if len(cleaned) >= 3:
-            alpha_tokens.append(_normalize_for_match(cleaned))
-            if not specific and len(alpha_tokens) == 1:
-                return alpha_tokens[0]
-            if specific and len(alpha_tokens) == 2:
-                return " ".join(alpha_tokens)
-    if alpha_tokens:
-        return " ".join(alpha_tokens[:2]) if specific else alpha_tokens[0]
-    return _normalize_for_match(desc.split()[0]) if desc.split() else ""
+            alpha_tokens.append(cleaned)
+    if not alpha_tokens:
+        return _normalize_for_match(desc.split()[0]) if desc.split() else ""
+    # "giao dich" and "thanh toan" say "transaction" and "payment", not who was paid.
+    while alpha_tokens[:2] in (["giao", "dich"], ["thanh", "toan"]):
+        alpha_tokens = alpha_tokens[2:]
+    if alpha_tokens and alpha_tokens[0] in _GATEWAY_PREFIXES:
+        alpha_tokens = alpha_tokens[1:]
+    return " ".join(alpha_tokens[:2] if specific else alpha_tokens[:1])
 
 
 def resolve_mcc_or_exclusion(description: str) -> dict | None:
@@ -2679,25 +2811,18 @@ def resolve_mcc_or_exclusion(description: str) -> dict | None:
       - For "SHOPEE FOOD ORDER": exclusion wins (11 > 6)
       - For "SHOPEE ELECTRONICS": MCC wins (no exclusion match)
     """
-    desc = _normalize_for_match(description)
-    if not desc:
-        return None
-
     # MCC match — longest pattern
-    mcc_match = match_mcc(description)
-    mcc_len = len(mcc_match["pattern"]) if mcc_match else 0
+    mcc_map = get_mcc_map()
+    i, mcc_len = _longest_hit([m["pattern"] for m in mcc_map], description)
 
     # Exclusion match — longest pattern
-    excl_len = 0
-    for pat in get_mcc_exclusions():
-        if pat and pat in desc and len(pat) > excl_len:
-            excl_len = len(pat)
+    _, excl_len = _longest_hit(get_mcc_exclusions(), description)
 
     # Longest wins: exclusion beats MCC if its pattern is longer (more specific)
     if excl_len > 0 and excl_len >= mcc_len:
         return None  # exclusion wins → treat as "no MCC"
 
-    return mcc_match  # MCC wins (or both None → returns None)
+    return mcc_map[i] if i >= 0 else None  # MCC wins (or both None → returns None)
 
 
 # ── MCC Exclusion (learned "no cashback" decisions) ────────────
@@ -2728,11 +2853,8 @@ def get_mcc_exclusions(force_refresh: bool = False) -> list[str]:
 
 
 def is_mcc_excluded(description: str) -> bool:
-    """True if any excluded pattern is a substring of description."""
-    desc = _normalize_for_match(description)
-    if not desc:
-        return False
-    return any(pat and pat in desc for pat in get_mcc_exclusions())
+    """True if an excluded pattern matches description (see _longest_hit)."""
+    return _longest_hit(get_mcc_exclusions(), description)[1] > 0
 
 
 def add_mcc_exclusion(pattern: str, notes: str = "") -> bool:
@@ -2766,16 +2888,17 @@ def remove_mcc_exclusion(pattern: str) -> bool:
     """Stop excluding a pattern. Returns False if it was not excluded.
 
     Soft, like every other removable row here: the line stays with active=FALSE,
-    so you can still see that the decision was once made and when.
+    so you can still see that the decision was once made and when. A learned
+    (quoted, FT-030) row is reached with or without its quotes.
     """
     global _mcc_exclusion_cache
-    pat = _normalize_for_match(pattern)
+    pat = _normalize_for_match(pattern).strip('"')
     if not pat:
         return False
     ws = _ensure_mcc_exclusion_tab()
     hit = False
     for i, r in enumerate(ws.get_all_values()[1:]):
-        if not r or not r[0] or _normalize_for_match(r[0]) != pat:
+        if not r or not r[0] or _normalize_for_match(r[0]).strip('"') != pat:
             continue
         if len(r) > 3 and str(r[3]).upper() == "FALSE":
             continue
@@ -3441,7 +3564,9 @@ def add_pending_account(source_key: str, identifier: str, tx_row_num: int) -> st
         now_str,
         "",
     ]])
-    print(f"[pending] queued setup_key={setup_key!r} source={source_key!r}")
+    # FT-035: a SePay source key carries the full account number; the log keeps its last 4 digits.
+    from handlers.noti_payload import mask_long_digit_runs
+    print(f"[pending] queued setup_key={setup_key!r} source={mask_long_digit_runs(source_key)!r}")
     return setup_key
 
 
@@ -3654,11 +3779,15 @@ _state_row_cache: dict = {}  # chat_id (str) -> 1-based sheet row
 
 
 def get_state(chat_id: str) -> dict | None:
+    import copy
     import json
     chat_id_s = str(chat_id)
+    # FT-017: callers get a copy. The webhook appends to the returned queue in
+    # place before set_state; on the cached object itself, a refused write
+    # left the cache holding an item the sheet never got.
     # Cache hit
     if chat_id_s in _state_cache:
-        return _state_cache[chat_id_s]
+        return copy.deepcopy(_state_cache[chat_id_s])
     # Cache miss → đọc sheet 1 lần, cache lại
     ws = _sheet(S.BOT_STATE)
     rows = ws.get_all_values()[1:]
@@ -3668,12 +3797,60 @@ def get_state(chat_id: str) -> dict | None:
             try:
                 state = json.loads(r[1])
                 _state_cache[chat_id_s] = state
-                return state
+                return copy.deepcopy(state)
             except Exception:
                 _state_cache[chat_id_s] = None
                 return None
     _state_cache[chat_id_s] = None
     return None
+
+
+# Keys that share the JSON with the flow state but must outlive any one flow:
+# dozens of flows write a fresh {"step": ...} or clear the state, and the first
+# such write used to erase them. "lang": the next restart/deploy silently
+# reverted /lang en to Vietnamese. "pending_tx_queue" (FT-017): /manage,
+# /keywords, /allocate, the crons and every clear_state() dropped the
+# transactions queued mid-flow, so /pending never offered them again.
+# A caller that passes a key explicitly decides its value (set_lang, /pending,
+# the webhook that appends to the queue).
+_CARRIED_STATE_KEYS = ("lang", "pending_tx_queue", "pending_tx_dropped")
+
+# FT-017: Sheets refuses a cell over 50,000 characters, and one refused state
+# write wedged every later one. Queues keep their newest items; the rows pushed
+# out stay uncategorized in Transactions (Confirmed = FALSE: filter that column,
+# or /recat <row>; the no-arg /recat shows only the 8 latest) and /pending says
+# how many, once ("pending_tx_dropped"). "queue" / "items" are the Zalo picker
+# chain and parked list (zalo:<id>, zalopq:<id>), which fill the same cell.
+_QUEUE_KEYS = ("pending_tx_queue", "queue", "items")
+_QUEUE_MAX_ITEMS = 100
+_STATE_CELL_MAX_CHARS = 45_000   # headroom under the 50,000 limit
+
+
+def _carry_over(obj: dict, prev) -> dict:
+    if not isinstance(prev, dict):
+        return obj
+    carried = {k: prev[k] for k in _CARRIED_STATE_KEYS if k not in obj and prev.get(k)}
+    return {**obj, **carried} if carried else obj
+
+
+def _cap_queues(obj: dict) -> dict:
+    import json
+    for key in _QUEUE_KEYS:
+        items = obj.get(key)
+        if not isinstance(items, list):
+            continue
+        keep = items[-_QUEUE_MAX_ITEMS:]
+        # ponytail: re-serialises once per dropped item; ≤ 100 items, so cheap.
+        while keep and len(json.dumps({**obj, key: keep}, ensure_ascii=False)) > _STATE_CELL_MAX_CHARS:
+            keep = keep[1:]
+        dropped = len(items) - len(keep)
+        if dropped:
+            print(f"[state] {key} full: dropped the {dropped} oldest item(s); "
+                  "their rows stay unconfirmed (Confirmed = FALSE)")
+            obj = {**obj, key: keep}
+            if key == "pending_tx_queue":
+                obj["pending_tx_dropped"] = int(obj.get("pending_tx_dropped") or 0) + dropped
+    return obj
 
 
 def set_state(chat_id: str, obj: dict):
@@ -3683,14 +3860,7 @@ def set_state(chat_id: str, obj: dict):
     ws = _sheet(S.BOT_STATE)
     now_str = datetime.utcnow().isoformat()
 
-    # The language preference lives in the same JSON as the flow state, but dozens of
-    # flows write a fresh {"step": ...}. Without this, the first such write erased
-    # "lang" from the sheet and the next restart/deploy silently reverted /lang en to
-    # Vietnamese. Carry it over unless the caller sets it explicitly (set_lang does).
-    if "lang" not in obj:
-        prev = _state_cache.get(chat_id_s)
-        if isinstance(prev, dict) and prev.get("lang"):
-            obj = {**obj, "lang": prev["lang"]}
+    obj = _carry_over(obj, _state_cache.get(chat_id_s))
 
     row_num = _state_row_cache.get(chat_id_s)
     if row_num is None:
@@ -3700,36 +3870,29 @@ def set_state(chat_id: str, obj: dict):
         for index, r in enumerate(rows, start=2):
             if len(r) >= 1 and str(r[0]) == chat_id_s:
                 row_num = index
-                if "lang" not in obj and len(r) >= 2:
+                if len(r) >= 2:
                     try:
                         old = json.loads(r[1])
                     except Exception:
                         old = None
-                    if isinstance(old, dict) and old.get("lang"):
-                        obj = {**obj, "lang": old["lang"]}
+                    obj = _carry_over(obj, old)
                 break
-        if row_num is None:
-            row_num = len(rows) + 2
-            ws.append_row([chat_id_s, json.dumps(obj, ensure_ascii=False), now_str])
-            _state_row_cache[chat_id_s] = row_num
-            _state_cache[chat_id_s] = obj
-            return
 
-    payload = json.dumps(obj, ensure_ascii=False)
-
-    # Batch B:C trong 1 update thay vì 2 update_cell
-    ws.update(f"B{row_num}:C{row_num}", [[payload, now_str]])
+    payload = json.dumps(_cap_queues(obj), ensure_ascii=False)
+    if row_num is None:
+        row_num = len(rows) + 2
+        ws.append_row([chat_id_s, payload, now_str])
+    else:
+        # Batch B:C trong 1 update thay vì 2 update_cell
+        ws.update(f"B{row_num}:C{row_num}", [[payload, now_str]])
     _state_row_cache[chat_id_s] = row_num
-    _state_cache[chat_id_s] = obj
+    # What the sheet now holds, never the caller's object (FT-017).
+    _state_cache[chat_id_s] = json.loads(payload)
 
 
 def clear_state(chat_id: str):
-    state = get_state(chat_id) or {}
-    # Preserve language preference across state clears
-    preserved = {}
-    if "lang" in state:
-        preserved["lang"] = state["lang"]
-    set_state(chat_id, preserved)
+    # "lang" and the pending queue survive: set_state carries them over.
+    set_state(chat_id, {})
 
 
 # ─── Category / Sub-category management ──────────────────────
@@ -3742,10 +3905,12 @@ def update_bucket(month_key: str, bucket_id: str, updates: dict) -> bool:
     for i, r in enumerate(rows):
         if len(r) >= 2 and r[0] == month_key and r[1] == bucket_id:
             row_num = i + 2
-            name = updates.get("name", r[2])
-            allocated = updates.get("allocated", r[3])
-            daily_cap = updates.get("daily_cap", r[4]) or ""
-            ws.update(f"C{row_num}:E{row_num}", [[name, allocated, daily_cap]])
+            # FT-042: write only the columns being changed. Writing back the
+            # (formatted) values just read turned Budget Config amounts into text.
+            for key, col in (("name", "C"), ("allocated", "D"), ("daily_cap", "E")):
+                if key in updates:
+                    value = updates[key]
+                    ws.update(f"{col}{row_num}", [["" if value is None else value]])
             invalidate_buckets_cache()
             return True
     return False
@@ -4327,7 +4492,13 @@ def append_transfer(
 
 TRANSFER_PAIR_WINDOW_MIN = 30
 # Automatic detection (nobody pressed the button) is stricter: a short window.
-TRANSFER_AUTO_WINDOW_MIN = 10
+# FT-031: it pairs on amount, time and account alone, so at 10 minutes a friend
+# paying back the same amount soon after a purchase hid that purchase (and its
+# cashback) as a "transfer". Nothing in the memo can tell the two apart: every
+# P2P transfer, the friend's included, defaults to "<SENDER NAME> chuyen tien".
+# Both legs of a real move are stamped within the same minute or two; a move
+# recorded further apart than this is paired with the button (30 minutes).
+TRANSFER_AUTO_WINDOW_MIN = 2
 
 
 def _pad(row: list, n: int = 22) -> list:

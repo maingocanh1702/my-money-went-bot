@@ -3,7 +3,6 @@ handlers/sepay.py — SePay webhook handler
 Triggered when a bank transaction arrives.
 """
 import hashlib
-import hmac
 import math
 from datetime import datetime
 from typing import NamedTuple
@@ -104,6 +103,20 @@ def _require_recorded(**fields) -> None:
         )
 
 
+# The Excluded Events ref of a same_ref drop (FT-029), not the bare reference:
+# _handle_cancellation reads ANY line carrying a notice's ref as "already
+# applied", and a Cake cancellation mailed in the same minute as its purchase
+# hashes to that purchase's ref.
+DUPLICATE_REF_PREFIX = "dup:"
+
+
+def _trace_same_ref_drop(ref_code: str, declined: dict) -> None:
+    """Write a same_ref drop to Excluded Events. Best-effort: record_excluded_event
+    logs a failure, and the delivery is still acknowledged (its row exists)."""
+    sh.record_excluded_event(ref_code=f"{DUPLICATE_REF_PREFIX}{ref_code}",
+                             reason="duplicate_same_ref", **declined)
+
+
 def resolved_account_id_for_cancel(data: dict) -> str:
     """The account a cancellation belongs to, or "" when it cannot be resolved.
 
@@ -179,15 +192,13 @@ async def _notify_cancellation_applied(row_num, result, amount, currency, descri
     tail = ""
     if reclaimed:
         tail = _tr("sepay.notify_cancellation_applied.1", v=sh.fmt_amount(reclaimed, currency))
-    if result.get("cashback_recomputed") is False or result.get("ledger_reapplied") is False:
+    if (result.get("cashback_recomputed") is False or result.get("ledger_reapplied") is False
+            or result.get("notice_unrecorded")):
         tail += _tr("sepay.notify_cancellation_applied.2")
     text = (
         _tr("sepay.notify_cancellation_applied.3", v=md_safe(description), v2=sh.fmt_amount(amount, currency), row_num=row_num, tail=tail)
     )
-    try:
-        await tg.send_text(text)
-    except Exception as e:
-        print(f"[cancel] telegram notify failed: {e}")
+    await _send_tg(text)
     await _notify_zalo(
         _tr("sepay.notify_cancellation_applied.4", description=description, v=sh.fmt_amount(amount, currency), row_num=row_num)
         + (_tr("sepay.notify_cancellation_applied.5", v=sh.fmt_amount(reclaimed, currency)) if reclaimed else "")
@@ -204,9 +215,16 @@ async def _cancel_on_arrival(row_num: int, *, amount: float, currency: str,
     (the purchase is then handled as normal) when there is no waiting notice or
     the cancel did not go through.
 
-    The notice is marked used in the Excluded Events tab AFTER the cancel, so a
-    failure in between leaves a spent-looking row that /cancel_tx can still fix
-    rather than a consumed notice with nothing cancelled.
+    A notice is used once (FT-032). It is consumed in memory as soon as the
+    cancel went through, with no await in between, and written down in the
+    Excluded Events tab after that. Before, a failed write answered 503 with the
+    notice still live in the index; the retry was a same_ref duplicate, and the
+    next purchase of the same merchant and price was cancelled by the same
+    notice. A failed write now only alerts the owner (a restart re-reads the
+    tab, where the notice still looks unused). A cancel that raises leaves the
+    notice live, so the retry (_resume_stranded_expense) finishes the job,
+    unless the row already reads as cancelled: its write committed and then
+    timed out, so the notice was used.
     """
     try:
         orphan = sh.find_orphan_cancellation(
@@ -219,18 +237,29 @@ async def _cancel_on_arrival(row_num: int, *, amount: float, currency: str,
     if orphan is None:
         return False
 
-    result = ctx.cancel(row_num)
+    try:
+        result = ctx.cancel(row_num)
+    except Exception:
+        if sh.is_cancelled(sh.get_transaction_row(row_num)):
+            with sh._orphan_lock:
+                sh._orphan_cache["notices"].pop(orphan["ref_code"], None)
+        raise
     if not result.get("ok"):
         print(f"[cancel] late cancel refused row={row_num}: {result.get('reason')}")
         return False
+    with sh._orphan_lock:
+        sh._orphan_cache["notices"].pop(orphan["ref_code"], None)
 
-    _require_recorded(
+    if not sh.record_excluded_event(
         ref_code=f"{sh.LATE_CANCEL_REF_PREFIX}{orphan['ref_code']}",
         source=orphan["source"] or source_family,
         occurred_at=orphan["occurred_at"],
         amount=amount, currency=currency, tx_type="Huỷ giao dịch",
         reason="cancellation_applied_late", description=description,
-    )
+    ):
+        # The cancel stands, so a 503 would only turn the retry into a same_ref
+        # duplicate. The notice below carries the "did not fully finish" line.
+        result["notice_unrecorded"] = True
     print(f"[cancel] purchase row={row_num} cancelled on arrival "
           f"(notice {orphan['ref_code']!r} came first)")
     await _notify_cancellation_applied(row_num, result, amount, currency, description)
@@ -241,13 +270,24 @@ async def _notify_cancellation_unmatched(amount, currency, description) -> None:
     text = (
         _tr("sepay.notify_cancellation_unmatched.1", v=md_safe(description), v2=sh.fmt_amount(amount, currency))
     )
-    try:
-        await tg.send_text(text)
-    except Exception as e:
-        print(f"[cancel] telegram notify failed: {e}")
+    await _send_tg(text)
     await _notify_zalo(
         _tr("sepay.notify_cancellation_unmatched.2", description=description, v=sh.fmt_amount(amount, currency))
     )
+
+
+async def _send_tg(text: str) -> None:
+    """A Telegram notice sent after the row is committed. Never raises (FT-014).
+
+    Like noti_alerts._deliver. A transport error here used to abort every step
+    after it (the picker, the categorisation and its ledger entry, the
+    onboarding prompt) and answer 503; the sender's retry was then a same_ref
+    duplicate, so none of it ever ran. The notice is lost either way.
+    """
+    try:
+        await tg.send_text(text)
+    except Exception as e:
+        print(f"[sepay] telegram notice failed: {type(e).__name__}")
 
 
 async def _notify_zalo(text: str) -> None:
@@ -257,6 +297,21 @@ async def _notify_zalo(text: str) -> None:
         await messenger.send_text(text, channel="zalo", recipient_id=ZALO_CHAT_ID)
     except Exception as e:
         print(f"[cancel] zalo notify failed: {e}")
+
+
+async def _prompt_onboarding(resolved, row_num: int) -> None:
+    """Ask the owner to set up an account the bot has not seen; never raises (FT-014).
+
+    Always the last step, after the row is committed: a failure here only loses
+    this prompt, and the next transaction from that account asks again.
+    """
+    if resolved.status != "new_identifier":
+        return
+    try:
+        await prompt_new_account(resolved.source_key, resolved.identifier, row_num)
+        await prompt_zalo_new_account(resolved.source_key, resolved.identifier, row_num)
+    except Exception as e:
+        print(f"[sepay] onboarding prompt failed row={row_num}: {type(e).__name__}")
 
 
 async def _append_claimed_transaction(ref_code: str, *args, **kwargs) -> int:
@@ -331,12 +386,16 @@ def has_valid_sepay_secret(
     the body is still accepted so local tools (scripts/sim_webhook.py) and tests
     can post without forging headers; it is the same shared secret either way.
     """
+    # secret_matches, not compare_digest on str: a non-ASCII key raised TypeError,
+    # an unhandled 500 (FT-040).
+    from utils import secret_matches
+
     if not isinstance(payload, dict):
         return False
     if not SEPAY_SECRET:
         return allow_unconfigured
     header_key = _api_key_from_authorization(authorization)
-    if header_key and hmac.compare_digest(header_key, SEPAY_SECRET):
+    if header_key and secret_matches(header_key, SEPAY_SECRET):
         return True
     nested_data = payload.get("data")
     nested_data = nested_data if isinstance(nested_data, dict) else {}
@@ -346,7 +405,31 @@ def has_valid_sepay_secret(
         or payload.get("secret")
         or nested_data.get("apikey")
     )
-    return hmac.compare_digest(str(incoming_secret or ""), SEPAY_SECRET)
+    return secret_matches(str(incoming_secret or ""), SEPAY_SECRET)
+
+
+# FT-007: the Vietnam calendar day a future_dated alert last went out. In memory,
+# like the notification alerts: a restart only loosens the limit.
+_future_dated_alerted_on = None
+
+
+async def _alert_future_dated(source_label: str, when: datetime, today) -> None:
+    """Tell the owner a dated-ahead email or notification was not recorded; at most once a day.
+
+    Bank code and time only: the description is a payer's or a merchant's text.
+    Never raises — the event is already written to Excluded Events.
+    """
+    global _future_dated_alerted_on
+    if _future_dated_alerted_on == today:
+        return
+    _future_dated_alerted_on = today
+    try:
+        from handlers import noti_alerts       # Telegram, then Zalo when enabled
+        text = _tr("tx.alert.future_dated", bank=md_safe(source_label.partition("_")[2] or "?"),
+                   time=when.strftime("%H:%M %d/%m/%Y"), tab=sh.S.EXCLUDED_EVENTS)
+        await noti_alerts._deliver("future_dated", text)
+    except Exception as exc:
+        print(f"[sepay] future_dated alert: {type(exc).__name__}")
 
 
 async def _handle_transaction(payload: dict, *, trusted_email: bool,
@@ -458,6 +541,13 @@ async def _handle_transaction(payload: dict, *, trusted_email: bool,
     else:
         tx_date_aware = tx_date.astimezone(tz)
 
+    # When the event was received: `as_of` for a notification (its Noti Inbox
+    # received_at), so a reprocess of a stored notification days later judges it
+    # as it arrived; else now. Naive is Vietnam time; never later than now.
+    reference = now
+    if as_of is not None:
+        reference = min(tz.localize(as_of) if as_of.tzinfo is None else as_of.astimezone(tz), now)
+
     excluded_reason = ""
     if INGESTION_START_AT:
         start_at = _parse_ingestion_start(tz)
@@ -472,15 +562,24 @@ async def _handle_transaction(payload: dict, *, trusted_email: bool,
             max_age_minutes = NOTI_TX_MAX_AGE_MINUTES
         else:
             max_age_minutes = TX_MAX_AGE_MINUTES
-        # The age is measured from `as_of`, when the event was received (only a
-        # notification passes one): a reprocess of a stored notification days
-        # later judges it as it arrived. Naive is Vietnam time; never later than now.
-        reference = now
-        if as_of is not None:
-            reference = min(tz.localize(as_of) if as_of.tzinfo is None else as_of.astimezone(tz), now)
         age_minutes = (reference - tx_date_aware).total_seconds() / 60
         if age_minutes > max_age_minutes:
             excluded_reason = "older_than_max_age"
+
+    # FT-007: an email or a notification takes its date from text, and nothing
+    # bounded it from above. A cancellation dated ahead waited as an orphan and
+    # cancelled the next real purchase it matched; a mail dated next month was
+    # booked there. Past the push path's clock tolerance it is written down and
+    # goes no further. SePay's date is the provider's own.
+    from handlers.parse_utils import POSTED_AT_MAX_AHEAD
+    if (not excluded_reason and source_family in ("email", "noti")
+            and tx_date_aware - reference > POSTED_AT_MAX_AHEAD):
+        excluded_reason = "future_dated"
+    # FT-006: main._process_email marks a mail Gmail did not authenticate for
+    # its From domain (EMAIL_AUTH_MODE=enforce): written down, never recorded or
+    # applied, a forged cancellation included.
+    if source_family == "email" and data.get("_auth_rejected"):
+        excluded_reason = "email_auth_failed"
 
     if excluded_reason:
         print(f"[sepay] excluding tx: {excluded_reason} ref={ref_code!r}")
@@ -490,6 +589,8 @@ async def _handle_transaction(payload: dict, *, trusted_email: bool,
             amount=amount, currency=currency, tx_type=tx_type_label,
             reason=excluded_reason, description=description,
         )
+        if excluded_reason == "future_dated":
+            await _alert_future_dated(source_label, tx_date_aware, now.date())
         return TxOutcome("excluded", excluded_reason)
 
     # ─── A cancellation reverses a row; it does not add one ──────
@@ -503,41 +604,52 @@ async def _handle_transaction(payload: dict, *, trusted_email: bool,
 
     month_key = sh.fmt_month(tx_date)
 
-    # ─── Fuzzy dedup: pair one spend that arrived from two sources ──
-    if sh.find_recent_duplicate(amount, tx_type_label, raw_date, currency=currency,
-                                source=source_family):
-        print(f"[dedup] skipped cross-source duplicate: {currency} "
-              f"{tx_type_label} ref={ref_code!r}")
-        _require_recorded(
-            ref_code=ref_code, source=source_family,
-            occurred_at=tx_date_aware.strftime("%Y-%m-%d %H:%M:%S"),
-            amount=amount, currency=currency, tx_type=tx_type_label,
-            reason="cross_source_duplicate", description=description,
-        )
-        return TxOutcome("duplicate", "cross_source")
-
     # ─── Account resolution ──────────────────────────────────
     # Returns matched | new_identifier | no_identifier (plan §4.2). The
     # Transactions row is always written; only the ping-for-onboarding
-    # behavior differs.
+    # behavior differs. Resolved BEFORE the dedup, which needs the account to
+    # tell two cards' purchases apart (FT-015). Sync and cached: no await.
     resolved = resolve_account(data)
     resolved_account_id = resolved.account_id or ""
+    # What every decline below writes to Excluded Events beside its ref and reason.
+    declined = dict(source=source_family, occurred_at=tx_date_aware.strftime("%Y-%m-%d %H:%M:%S"),
+                    amount=amount, currency=currency, tx_type=tx_type_label,
+                    description=description)
+    after_append = dict(amount=amount, currency=currency, description=description,
+                        tx_date=tx_date, tx_date_aware=tx_date_aware,
+                        source_family=source_family, month_key=month_key, resolved=resolved)
+
+    # ─── Fuzzy dedup: pair one spend that arrived from two sources ──
+    if sh.find_recent_duplicate(amount, tx_type_label, raw_date, currency=currency,
+                                source=source_family, account_id=resolved_account_id):
+        print(f"[dedup] skipped cross-source duplicate: {currency} "
+              f"{tx_type_label} ref={ref_code!r}")
+        _require_recorded(ref_code=ref_code, reason="cross_source_duplicate", **declined)
+        return TxOutcome("duplicate", "cross_source")
 
     # Claim immediately before a financial write. Every authenticated source
     # must retry if this state cannot be made durable; acknowledging a SePay
     # failure here would lose a real transaction just as surely as email would.
     # A retry that spans the identity upgrade carries the new key for a row
     # written under the old one. Check the old key too, or the same transaction
-    # is written twice. Retire via SEPAY_LEGACY_REF_LOOKUP once the provider's
-    # retry window has passed.
+    # is written twice. SEPAY_LEGACY_REF_LOOKUP: off by default now (FT-029).
+    #
+    # A same_ref drop is written down too (FT-029): an event that merely shares
+    # the reference (a bank ref found in a memo, two identical Cake mails in one
+    # minute) left no trace at all. Best-effort: the row exists, so a trace that
+    # cannot be written must not turn a plain retry into a 503.
     if (SEPAY_LEGACY_REF_LOOKUP and legacy_ref != ref_code
             and sh.find_transaction_row_by_ref(legacy_ref) is not None):
         print(f"DEBUG: already written under its pre-upgrade reference {legacy_ref!r}, "
               f"now {ref_code!r} — ignoring")
+        _trace_same_ref_drop(ref_code, declined)
         return TxOutcome("duplicate", "same_ref")
 
     if sh.tx_exists(ref_code):
         print(f"DEBUG: duplicate webhook ignored, ref_code={ref_code!r}")
+        if not is_incoming:
+            await _resume_stranded_expense(ref_code, **after_append)
+        _trace_same_ref_drop(ref_code, declined)
         return TxOutcome("duplicate", "same_ref")
 
     # ─── INCOMING (Tiền vào) ──────────────────────────────────
@@ -552,10 +664,18 @@ async def _handle_transaction(payload: dict, *, trusted_email: bool,
             account_source_key=resolved.source_key or "",
         )
 
-        buckets, created = await _ensure_buckets(month_key)
+        # FT-014: nothing below may raise. The row is committed, and an income
+        # row stays unconfirmed by design, so a retry cannot tell it was never
+        # announced and does not re-run this. The buckets serve only the
+        # welcome here; the next expense bootstraps the month if this fails.
+        try:
+            buckets, created = await _ensure_buckets(month_key)
+        except Exception as e:
+            print(f"[sepay] month buckets not ready (welcome skipped): {type(e).__name__}")
+            created = 0
 
         if created > 0:
-            await tg.send_text(
+            await _send_tg(
                 _tr("sepay.handle_transaction.1", created=created)
             )
             if ZALO_ENABLED and ZALO_CHAT_ID:
@@ -573,7 +693,7 @@ async def _handle_transaction(payload: dict, *, trusted_email: bool,
         # line. Forcing the user to tap 'Bỏ qua' on every salary/refund tx
         # was noise; income categorization (Salary/Refund/Gift breakdown)
         # is out of scope for the tracking goal.
-        await tg.send_text(
+        await _send_tg(
             _tr("sepay.handle_transaction.3", v=sh.fmt_amount(amount, currency), v2=_account_line_tg(resolved_account_id), v3=md_safe(description))
         )
 
@@ -604,9 +724,7 @@ async def _handle_transaction(payload: dict, *, trusted_email: bool,
 
         # Account onboarding prompt comes AFTER the tx notification so the
         # user sees the tx first, then the setup ask.
-        if resolved.status == "new_identifier":
-            await prompt_new_account(resolved.source_key, resolved.identifier, row_num)
-            await prompt_zalo_new_account(resolved.source_key, resolved.identifier, row_num)
+        await _prompt_onboarding(resolved, row_num)
         return TxOutcome("recorded")
 
     # ─── OUTGOING (Tiền ra) ───────────────────────────────────
@@ -618,6 +736,133 @@ async def _handle_transaction(payload: dict, *, trusted_email: bool,
         ledger_tx_type="expense",
         account_source_key=resolved.source_key or "",
     )
+    return await _follow_up(ref_code, row_num, **after_append)
+
+
+# FT-014: what this process knows about each expense's follow-up (_after_expense_append), by
+# ref. In memory only: after a restart a retry costs one Transactions read to find out.
+_followups: dict = {}             # ref -> resumes started, or _FOLLOWUP_DONE once it returned
+_followups_running: set = set()   # refs whose follow-up is awaiting something right now
+_FOLLOWUP_DONE = -1
+_RESUME_LIMIT = 3
+_FOLLOWUPS_KEPT = 1000            # beyond this the oldest entries are forgotten
+
+
+def _note_followup(ref_code: str, value: int) -> None:
+    _followups.pop(ref_code, None)            # re-inserted last, so the first key is the oldest
+    _followups[ref_code] = value
+    if len(_followups) > _FOLLOWUPS_KEPT:
+        del _followups[next(iter(_followups))]
+
+
+async def _follow_up(ref_code: str, row_num: int, **after_append) -> TxOutcome:
+    """_after_expense_append, tracked by ref: running while it awaits, done once it returned."""
+    _followups_running.add(ref_code)
+    try:
+        outcome = await _after_expense_append(row_num, **after_append)
+    finally:
+        _followups_running.discard(ref_code)
+    _note_followup(ref_code, _FOLLOWUP_DONE)
+    return outcome
+
+
+async def _resume_stranded_expense(ref_code: str, **after_append) -> None:
+    """Finish the follow-up of an expense row an earlier attempt wrote but never showed (FT-014).
+
+    The claim commits right after the append, so a failure later in
+    _after_expense_append (a Sheets read for the picker, the state write, the
+    categorisation, a refused picker) answers 503 and the sender's retry arrives
+    here as a same_ref duplicate. It used to return at once: no picker, never
+    confirmed, never in the Account Ledger. Decided in this order:
+
+    1. its follow-up is still running here (a slow picker send the sender
+       timed out on): TransactionClaimInProgressError, so a 503 and a later
+       retry; a 200 would be final if that first attempt then failed;
+    2. the row is confirmed, cancelled, a transfer, a card payment or income
+       (read from the row), or the live picker or in the queue: handled, 200;
+    3. a resume that fails before its last try: re-raised, so a 503 and a retry;
+    4. a resume that fails on its last try (_RESUME_LIMIT): 200, and the owner
+       is told once; a failure that repeats must not re-run every step and
+       spend quota for as long as the sender retries (Apps Script: a week);
+    5. a resume that succeeds: 200.
+
+    Done or given up here: 200 with no Sheets call. Only the resume itself
+    spends a try or alerts; a failure before it (the state read) just raises.
+    Only the same expense is resumed (direction, amount, currency, and the
+    account when both sides have one), with the row's own memo and date: an
+    event that merely shares the reference must not run its keyword rules here.
+    """
+    tries = _followups.get(ref_code, 0)
+    if tries == _FOLLOWUP_DONE or tries >= _RESUME_LIMIT:
+        return
+    if ref_code in _followups_running:                                                # 1
+        raise sh.TransactionClaimInProgressError("its follow-up is still running")
+    row_num = sh.find_transaction_row_by_ref(ref_code)   # cached rows: usually no Sheets call
+    if row_num is None:
+        return
+    row = sh._get_tx_rows()[row_num - 2]
+    row_account = str(row[16] if len(row) > 16 else "").strip()
+    new_account = after_append["resolved"].account_id or ""
+    try:
+        same_expense = (len(row) > 7 and row[6] == "Tiền ra"
+                        and abs(sh._parse_amount(row[7]) - after_append["amount"]) < 1
+                        and sh.row_currency(row) == after_append["currency"]
+                        and (not row_account or not new_account or row_account == new_account))
+    except (ValueError, TypeError):
+        same_expense = False
+    if not same_expense:
+        return
+    if (sh.is_confirmed(row) or sh.is_cancelled(row)                                  # 2, from the row
+            or str(row[17] if len(row) > 17 else "").strip() in ("transfer", "cc_payment", "income")):
+        _note_followup(ref_code, _FOLLOWUP_DONE)
+        return
+    state = sh.get_state(CHAT_ID) or {}
+    queued = {state.get("row_num")}
+    queued.update(q.get("row_num") for q in state.get("pending_tx_queue") or [] if isinstance(q, dict))
+    if row_num in queued:                                                             # 2, shown already
+        _note_followup(ref_code, _FOLLOWUP_DONE)
+        return
+    row_dt = sh._parse_local_datetime(row[1]) or after_append["tx_date_aware"]
+    print(f"[sepay] row={row_num} was written but never put in front of the owner: resuming")
+    try:                                                                              # 5: _follow_up marks it done
+        await _follow_up(ref_code, row_num, **{**after_append, "description": row[5], "tx_date": row_dt,
+                                               "tx_date_aware": row_dt, "month_key": sh.fmt_month(row_dt)})
+    except Exception as e:
+        print(f"[sepay] resume {tries + 1}/{_RESUME_LIMIT} failed row={row_num}: {type(e).__name__}")
+        if tries + 1 < _RESUME_LIMIT:                                                 # 3
+            _note_followup(ref_code, tries + 1)
+            raise
+        _note_followup(ref_code, _RESUME_LIMIT)                                       # 4
+        await _alert_followup_failed(row_num, row)
+
+
+async def _alert_followup_failed(row_num: int, row: list) -> None:
+    """Tell the owner, once per ref, that a recorded expense never reached them (FT-014).
+
+    The row's own memo and amount: the delivery that gave up may be another
+    event that only shares the reference.
+    """
+    try:
+        text = _tr("sepay.followup_failed", row=row_num, description=md_safe(row[5]),
+                   amount=sh.fmt_amount(sh._parse_amount(row[7]), sh.row_currency(row)))
+    except Exception as e:
+        print(f"[sepay] follow-up alert not built row={row_num}: {type(e).__name__}")
+        return
+    await _send_tg(text)
+
+
+async def _after_expense_append(row_num: int, *, amount: float, currency: str, description: str,
+                                tx_date, tx_date_aware, source_family: str, month_key: str,
+                                resolved) -> TxOutcome:
+    """Everything a new expense row goes through once it is written.
+
+    Also re-run by _resume_stranded_expense, so each step must be safe to
+    repeat (FT-014): a failure raises (503), and the retry finishes the job.
+    Notices go through _send_tg and never raise; the picker send does, and so
+    does a picker Telegram refused, because until the picker is out and its
+    state saved the row is not in front of the owner.
+    """
+    resolved_account_id = resolved.account_id or ""
 
     # ── Its reversal may already have arrived ─────────────────
     # Before the transfer pairing, cashback and the category picker: a purchase
@@ -625,9 +870,7 @@ async def _handle_transaction(payload: dict, *, trusted_email: bool,
     if await _cancel_on_arrival(
             row_num, amount=amount, currency=currency, description=description,
             tx_date_aware=tx_date_aware, source_family=source_family):
-        if resolved.status == "new_identifier":
-            await prompt_new_account(resolved.source_key, resolved.identifier, row_num)
-            await prompt_zalo_new_account(resolved.source_key, resolved.identifier, row_num)
+        await _prompt_onboarding(resolved, row_num)
         return TxOutcome("cancellation", "cancelled_on_arrival")
 
     # ── Own-account transfer, detected automatically ──────────
@@ -642,9 +885,7 @@ async def _handle_transaction(payload: dict, *, trusted_email: bool,
         auto = None
     if auto:
         await _notify_auto_transfer(auto)
-        if resolved.status == "new_identifier":
-            await prompt_new_account(resolved.source_key, resolved.identifier, row_num)
-            await prompt_zalo_new_account(resolved.source_key, resolved.identifier, row_num)
+        await _prompt_onboarding(resolved, row_num)
         return TxOutcome("recorded")
 
     # ── Cashback (credit cards only) ──────────────────────────
@@ -659,7 +900,7 @@ async def _handle_transaction(payload: dict, *, trusted_email: bool,
     buckets, created = await _ensure_buckets(month_key)
 
     if created > 0:
-        await tg.send_text(
+        await _send_tg(
             _tr("sepay.handle_transaction.5", created=created)
         )
         if ZALO_ENABLED and ZALO_CHAT_ID:
@@ -688,14 +929,12 @@ async def _handle_transaction(payload: dict, *, trusted_email: bool,
                 currency=currency,
                 account_id=resolved_account_id,
             )
-            if resolved.status == "new_identifier":
-                await prompt_new_account(resolved.source_key, resolved.identifier, row_num)
-                await prompt_zalo_new_account(resolved.source_key, resolved.identifier, row_num)
+            await _prompt_onboarding(resolved, row_num)
             return TxOutcome("recorded")
         else:
             # Keyword matched but category was deleted — notify user
             old_name = sh.bucket_label(matched["bucket_id"]) or matched["bucket_id"]
-            await tg.send_text(
+            await _send_tg(
                 _tr("sepay.handle_transaction.7", v=matched['keyword'], old_name=old_name)
             )
             if ZALO_ENABLED and ZALO_CHAT_ID:
@@ -748,7 +987,10 @@ async def _handle_transaction(payload: dict, *, trusted_email: bool,
         # _finalize reads those from the state — so tapping the old picker
         # logged the right category against the wrong amount, and destroyed
         # this transaction's own flow on the way out.
-        pending = existing_state.get("pending_tx_queue") or []
+        # A copy: get_state hands out the cached dict, and appending to its
+        # list in place made a failed set_state look queued to the retry
+        # (_resume_stranded_expense, FT-014) while the sheet never got it.
+        pending = list(existing_state.get("pending_tx_queue") or [])
         already = {existing_state.get("row_num")}
         already.update(q.get("row_num") for q in pending if isinstance(q, dict))
         if row_num not in already:
@@ -757,7 +999,7 @@ async def _handle_transaction(payload: dict, *, trusted_email: bool,
         hint = (_tr("sepay.handle_transaction.9")
                 if existing_step in _REPLACEABLE_STEPS
                 else _tr("sepay.handle_transaction.10"))
-        await tg.send_text(
+        await _send_tg(
             _tr("sepay.handle_transaction.11", v=sh.fmt_amount(amount, currency), v2=_account_line_tg(resolved_account_id), v3=md_safe(description), hint=hint)
         )
     else:
@@ -775,6 +1017,11 @@ async def _handle_transaction(payload: dict, *, trusted_email: bool,
             _tr("sepay.handle_transaction.12", v=sh.fmt_amount(amount, currency), v2=_account_line_tg(resolved_account_id), v3=md_safe(description)),
             buttons,
         )
+        # telegram_api answers a refusal (429, a bad button) instead of raising.
+        # Saving the state then left a picker the owner never saw as the live one,
+        # and the retry skipped the row as already shown (FT-014): fail instead.
+        if isinstance(sent, dict) and not sent.get("ok"):
+            raise RuntimeError("Telegram refused the category picker")
         # Kept so the picker can be retired if this turns out to be the first half
         # of a transfer between the user's own accounts (_retire_stale_picker).
         # Written in the same single state write as before: no extra Sheets call.
@@ -845,9 +1092,7 @@ async def _handle_transaction(payload: dict, *, trusted_email: bool,
 
     # Account onboarding prompt AFTER the tx notification — see incoming
     # branch for rationale.
-    if resolved.status == "new_identifier":
-        await prompt_new_account(resolved.source_key, resolved.identifier, row_num)
-        await prompt_zalo_new_account(resolved.source_key, resolved.identifier, row_num)
+    await _prompt_onboarding(resolved, row_num)
     return TxOutcome("recorded")
 
 
@@ -888,7 +1133,7 @@ async def _maybe_notify_cashback(account_id: str, row_num: int):
     # Gate activation: standalone celebration (only fires once per cycle)
     if result.get("gate_just_opened"):
         gate_msg = _tr("sepay.maybe_notify_cashback.1")
-        await tg.send_text(gate_msg)
+        await _send_tg(gate_msg)
         if ZALO_ENABLED and ZALO_CHAT_ID:
             try:
                 await messenger.send_text(gate_msg, channel="zalo", recipient_id=ZALO_CHAT_ID)
@@ -931,6 +1176,8 @@ async def _ask_cashback_learn(account_id: str, row_num: int):
         card_name = acc.get("name", account_id) if acc else account_id
         desc_short = description[:35] + ("…" if len(description) > 35 else "")
 
+        # The template puts the merchant in a code span (FT-027): outside one, a
+        # descriptor such as WWW.SHOP-X.COM rendered as a live link.
         msg = (
             _tr("sepay.ask_cashback_learn.1", v=md_safe(card_name), v2=md_safe(desc_short), v3=sh.fmt_amount(amount))
         )
@@ -1048,9 +1295,9 @@ async def _retire_stale_picker(outcome) -> None:
         kept = [q for q in queue if not (isinstance(q, dict) and q.get("row_num") == out_row)]
         if state.get("step") == "await_parent" and state.get("row_num") == out_row:
             picker_id = state.get("picker_msg_id")
-            sh.clear_state(CHAT_ID)
-            if kept:
-                sh.set_state(CHAT_ID, {**(sh.get_state(CHAT_ID) or {}), "pending_tx_queue": kept})
+            # The explicit key replaces the queue: clear_state would carry the old
+            # one, out_row included (FT-017), and an empty `kept` was never written.
+            sh.set_state(CHAT_ID, {"pending_tx_queue": kept})
             if isinstance(picker_id, int):
                 await tg.edit_message(
                     picker_id,
@@ -1097,12 +1344,13 @@ async def _auto_categorize(
 ):
     """Finalize a transaction automatically when a keyword rule matched.
 
-    Sends a brief 'Auto-categorized' notice (so the user knows which keyword fired
-    and can verify the bot picked the right bucket), then delegates to
-    transaction._finalize for the budget feedback + 'Sai mục?' button.
+    Delegates to transaction._finalize (the category, the Account Ledger entry,
+    the budget feedback + 'Sai mục?' button), then sends a brief
+    'Auto-categorized' notice so the user knows which keyword fired and can
+    verify the bot picked the right bucket.
     """
     # Local import to avoid any circular-import risk between sepay <-> transaction
-    from handlers.transaction import _finalize
+    from handlers.transaction import _apply_ledger_for_row, _finalize
 
     sign = "+" if tx_direction == "in" else "-"
     bucket_name = sh.bucket_label(bucket_id)
@@ -1113,19 +1361,6 @@ async def _auto_categorize(
         f"*{bucket_name}*{sub_disp} (`{matched_keyword}`)\n"
         f"{_account_line_tg(account_id).rstrip()}"
     )
-    await tg.send_text(notice)
-
-    # Parallel Zalo notification (auto-cat = info only, no picker needed)
-    if ZALO_ENABLED and ZALO_CHAT_ID:
-        try:
-            await messenger.send_text(
-                f"🤖 {sign}{sh.fmt_amount(amount, currency)} → {bucket_name}{sub_disp} ({matched_keyword})\n"
-                f"{_account_line_plain(account_id).rstrip()}",
-                channel="zalo",
-                recipient_id=ZALO_CHAT_ID,
-            )
-        except Exception as e:
-            print(f"[zalo] auto-cat notification error: {e}")
 
     # Pass tx data directly — do NOT write it into BOT_STATE. Overwriting
     # state here used to clobber whatever the user was mid-typing (keyword,
@@ -1138,7 +1373,38 @@ async def _auto_categorize(
         "tx_direction": tx_direction,
         "tx_date": tx_date.isoformat() if hasattr(tx_date, "isoformat") else str(tx_date),
     }
-    await _finalize(row_num, bucket_id, sub_label, message_id=None, tx_info=tx_info)
+    # FT-014: finalized BEFORE the notice. A Telegram timeout on the notice used
+    # to raise after the row was committed; the retry was a same_ref duplicate,
+    # so the row was never categorised and never reached the Account Ledger.
+    try:
+        await _finalize(row_num, bucket_id, sub_label, message_id=None, tx_info=tx_info)
+    except Exception as e:
+        # _finalize confirms the row first; what fails after that (its budget
+        # feedback is a Telegram send) must not answer 503: the retry would find
+        # the row confirmed and do nothing, so the notice and prompt were lost.
+        if not sh.is_confirmed(sh.get_transaction_row(row_num)):
+            raise
+        print(f"[sepay] row={row_num} categorised; its feedback failed: {type(e).__name__}")
+        # A confirm that committed and then timed out raised before the ledger
+        # write. Column T makes this a no-op when the ledger is already applied.
+        try:
+            _apply_ledger_for_row(row_num)
+        except Exception as ledger_error:
+            print(f"[sepay] ledger write error row={row_num}: {type(ledger_error).__name__}")
+
+    await _send_tg(notice)
+
+    # Parallel Zalo notification (auto-cat = info only, no picker needed)
+    if ZALO_ENABLED and ZALO_CHAT_ID:
+        try:
+            await messenger.send_text(
+                f"🤖 {sign}{sh.fmt_amount(amount, currency)} → {bucket_name}{sub_disp} ({matched_keyword})\n"
+                f"{_account_line_plain(account_id).rstrip()}",
+                channel="zalo",
+                recipient_id=ZALO_CHAT_ID,
+            )
+        except Exception as e:
+            print(f"[zalo] auto-cat notification error: {e}")
 
     # Telegram gets the final "Logged + monthly total" summary from
     # transaction._finalize. Zalo needs the same follow-up explicitly because

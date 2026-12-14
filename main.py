@@ -21,6 +21,7 @@ from config import (
     TIMEZONE,
 )
 from utils import parse_money, parse_budget_amount, md_safe
+from starlette.middleware.body_limit import RequestBodyLimitMiddleware
 import messenger
 import sheets as sh
 import telegram_api as tg
@@ -71,6 +72,7 @@ from handlers.zalo_render import render_zalo_logged_summary
 from handlers import zalo_queue as zq
 from handlers import noti_ingest, noti_reprocess, noti_selfheal
 from handlers.noti_inbox_maintenance import run_noti_inbox_maintenance
+from handlers import selfcheck
 from i18n.core import t as _tr
 from i18n.core import LazyMap as _LazyMap
 
@@ -83,6 +85,10 @@ app = FastAPI(
     redoc_url=None,
     openapi_url=None,
 )
+# Every route: a body over 256 KiB is refused before it is read or parsed (FT-003).
+# /webhook and /webhook/email parse JSON before they can check a credential;
+# bank e-mails, SePay events and Telegram/Zalo updates are a few KiB.
+app.add_middleware(RequestBodyLimitMiddleware, max_body_size=256 * 1024)
 
 
 async def _set_telegram_commands_safe():
@@ -92,17 +98,36 @@ async def _set_telegram_commands_safe():
         print(f"[startup] set_my_commands failed (no internet?): {e}")
 
 
+# FT-044: the event loop keeps only a weak reference to a task, so one started
+# and forgotten can be garbage-collected mid-run (asyncio.create_task docs).
+_background_tasks: set = set()
+
+
+def _spawn(coro) -> asyncio.Task:
+    """asyncio.create_task, holding a reference until the task is done."""
+    task = asyncio.create_task(coro)
+    _background_tasks.add(task)
+    task.add_done_callback(_background_tasks.discard)
+    return task
+
+
 @app.on_event("startup")
 async def on_startup():
     import os
     print(f"[startup] running on port {os.environ.get('PORT', 8000)}")
     for note in noti_ingest.startup_warnings():
         print(f"[startup] {note}")
-    asyncio.create_task(_set_telegram_commands_safe())
+    _spawn(_set_telegram_commands_safe())
     noti_selfheal.request_sweep(first_delay=noti_selfheal.STARTUP_DELAY)   # rows a restart cut off: retried once
+    noti_selfheal.request_sweep(noti_selfheal.DEFERRED_DELAY)  # FT-005: rows deferred under 10 min before a restart
 
 
 # ─── Webhook endpoint ─────────────────────────────────────────
+# Webhook secrets go through secret_matches: compare_digest on str raised
+# TypeError (an unhandled 500) for a non-ASCII header or body secret (FT-040).
+from utils import secret_matches  # noqa: E402
+
+
 @app.post("/webhook")
 async def webhook(request: Request, bg: BackgroundTasks):
     """
@@ -127,8 +152,12 @@ async def webhook(request: Request, bg: BackgroundTasks):
 
     if "update_id" in body:
         tg_secret = request.headers.get("x-telegram-bot-api-secret-token", "")
-        if not hmac_mod.compare_digest(tg_secret, TELEGRAM_WEBHOOK_SECRET):
+        if not secret_matches(tg_secret, TELEGRAM_WEBHOOK_SECRET):
             print("[webhook] rejected: invalid Telegram webhook secret")
+            # Only a wrong secret, not a bare POST without the header, which anyone can send
+            # to turn the check red (FT-011; a re-point without any secret only mutes the bot).
+            if tg_secret:
+                selfcheck.note_secret_rejection()
             return JSONResponse({"ok": True})  # 200 to avoid Telegram retries
         bg.add_task(_process, body)
         return JSONResponse({"ok": True})
@@ -173,7 +202,7 @@ async def webhook_email(request: Request):
         return JSONResponse({"ok": False, "error": "JSON object required"}, status_code=400)
 
     # Validate secret
-    if not hmac_mod.compare_digest(str(body.get("secret") or ""), EMAIL_SECRET):
+    if not secret_matches(str(body.get("secret") or ""), EMAIL_SECRET):
         print(f"[email webhook] rejected: invalid secret")
         return JSONResponse({"ok": False, "error": "unauthorized"}, status_code=401)
 
@@ -183,12 +212,17 @@ async def webhook_email(request: Request):
 
 
 async def _process_email(payload: dict):
+    # Read per call, so a test (or a reload) sees the current values.
+    from config import EMAIL_AUTH_MODE, EMAIL_FORWARDERS
+    from handlers.email_parser import email_auth_verdict
     try:
         parsed = parse_email(
             from_addr=payload.get("from", ""),
             subject=payload.get("subject", ""),
             body=payload.get("body", ""),
             date=payload.get("date", ""),
+            message_id=str(payload.get("message_id") or ""),
+            forwarders=EMAIL_FORWARDERS,
         )
         if parsed is None:
             if not is_transaction_shaped_bank_email(
@@ -213,6 +247,23 @@ async def _process_email(payload: dict):
             print("[email] retrying — transaction-shaped email had an unknown format")
             return False
         print(f"[email] parsed: {parsed.get('_source')} type={parsed.get('transferType')}")
+        # FT-006: EMAIL_SECRET authenticates the Apps Script, not the mail. Gmail's
+        # own verdict on the sender's domain decides that. Logged without PII; under
+        # enforce a mail without a pass is acknowledged and only written to Excluded
+        # Events (handlers/sepay.py), so a forged one is neither booked nor applied.
+        verdict = email_auth_verdict(str(payload.get("auth_results") or ""), payload.get("from", ""))
+        print(f"[email-auth] {parsed.get('_source')} verdict={verdict} mode={EMAIL_AUTH_MODE}")
+        if verdict != "pass" and EMAIL_AUTH_MODE == "enforce":
+            parsed["_auth_rejected"] = True
+        # FT-016: a mail written under its pre-message-id identity, then retried
+        # after the upgrade (a lost 200), carries the new one. Check the old key
+        # too, or the same purchase is written twice. A cancellation leaves its
+        # trace in Excluded Events, not in Transactions.
+        legacy = parsed.pop("_legacy_ref", "")
+        if legacy and (sh.excluded_event_exists(legacy) if parsed.get("_event_kind") == "cancellation"
+                       else sh.find_transaction_row_by_ref(legacy) is not None):
+            print("[email] already handled under its pre-message-id reference — acknowledged")
+            return True
         # The EMAIL_SECRET was verified at the HTTP boundary. The payload must
         # never be treated as an untrusted SePay delivery just because it lacks
         # SEPAY_SECRET.
@@ -246,7 +297,7 @@ def _verify_zalo_webhook(headers: dict) -> bool:
     if not ZALO_SECRET_TOKEN:
         return ZALO_ALLOW_UNVERIFIED_WEBHOOK
     header_token = headers.get("x-bot-api-secret-token", "")
-    return hmac_mod.compare_digest(header_token, ZALO_SECRET_TOKEN)
+    return secret_matches(header_token, ZALO_SECRET_TOKEN)
 
 
 @app.post("/zalo/webhook")
@@ -285,6 +336,40 @@ async def webhook_zalo(request: Request, bg: BackgroundTasks):
     return JSONResponse({"ok": True})
 
 
+# FT-026: every message from a stranger used to cost one outbound Zalo call, so
+# anyone could spend the bot's send quota (and the owner's notices with it) by
+# messaging it. A stranger now gets at most one reply per (UTC) day, and at most
+# _ZALO_STRANGER_REPLIES_PER_DAY strangers are answered a day, which also bounds
+# the set that remembers them.
+_ZALO_STRANGER_REPLIES_PER_DAY = 200
+_ZALO_STRANGER_FAILED_SENDS_PER_DAY = 3
+_zalo_stranger_day = -1
+_zalo_strangers_replied: set[str] = set()      # answered today, or a reply in flight
+_zalo_stranger_failures: dict[str, int] = {}   # failed sends today, per sender
+
+
+def _zalo_stranger_reply_due(chat_id: str) -> bool:
+    """True the first time a sender writes on a given day, while the day's cap has room."""
+    global _zalo_stranger_day
+    import time
+    day = int(time.time() // 86400)
+    if day != _zalo_stranger_day:
+        _zalo_stranger_day = day
+        _zalo_strangers_replied.clear()
+        _zalo_stranger_failures.clear()
+    # A sender whose sends failed counts toward the cap too, so an outage cannot
+    # turn many strangers into unbounded attempts or an unbounded failure map.
+    seen = len(_zalo_strangers_replied | _zalo_stranger_failures.keys())
+    if (chat_id in _zalo_strangers_replied
+            or _zalo_stranger_failures.get(chat_id, 0) >= _ZALO_STRANGER_FAILED_SENDS_PER_DAY
+            or (chat_id not in _zalo_stranger_failures and seen >= _ZALO_STRANGER_REPLIES_PER_DAY)):
+        return False
+    # Reserved before the send is awaited: a burst from one sender, or from more
+    # senders than the cap, cannot all pass the check while the first send runs.
+    _zalo_strangers_replied.add(chat_id)
+    return True
+
+
 async def _handle_zalo_text(body: dict):
     """Handle incoming text messages from Zalo Bot Platform.
 
@@ -302,28 +387,33 @@ async def _handle_zalo_text(body: dict):
 
     zalo_state_key = f"zalo:{chat_id}"
 
-    # ── Admin-only access ──
-    # Only the configured admin (ZALO_CHAT_ID) can interact with this bot.
-    # Other users get a polite message. If ZALO_CHAT_ID is not set,
-    # log the sender's chat_id so the admin can configure it.
-    if not ZALO_CHAT_ID:
-        print(f"[zalo] ZALO_CHAT_ID not set. Sender chat_id: {chat_id}")
-        await messenger.send_text(
-            _tr("main.handle_zalo_text.1"),
-            channel="zalo",
-            recipient_id=chat_id,
-        )
-        return
-    if chat_id != ZALO_CHAT_ID:
-        print(f"[zalo] rejected non-admin: {chat_id}")
-        await messenger.send_text(
-            _tr("main.handle_zalo_text.2"),
-            channel="zalo",
-            recipient_id=chat_id,
-        )
-        return
-
     try:
+        # ── Admin-only access ──
+        # Only the configured admin (ZALO_CHAT_ID) can use this bot. Anyone else
+        # gets a rate-limited reply, sent inside this try so a Zalo error cannot
+        # escape the background task (FT-026). Logs see a masked id only: while
+        # ZALO_CHAT_ID is unset the reply carries the sender's own chat id, so the
+        # owner copies it from their own Zalo chat, never out of logs that every
+        # sender reaches.
+        if chat_id != ZALO_CHAT_ID:
+            masked = "…" + chat_id[-4:]
+            if ZALO_CHAT_ID:
+                print(f"[zalo] rejected non-admin {masked}")
+                reply = _tr("main.handle_zalo_text.2")
+            else:
+                print(f"[zalo] ZALO_CHAT_ID not set; message from {masked}")
+                reply = _tr("main.handle_zalo_text.1") + f"\nZALO_CHAT_ID={chat_id}"
+            if _zalo_stranger_reply_due(chat_id):
+                try:
+                    await messenger.send_text(reply, channel="zalo", recipient_id=chat_id)
+                except BaseException:   # also a cancelled send: never leave the slot reserved
+                    # A failed send (429/5xx) frees the slot for the sender's next message,
+                    # so a bootstrapping owner still gets their id, a few times a day at most.
+                    _zalo_strangers_replied.discard(chat_id)
+                    _zalo_stranger_failures[chat_id] = _zalo_stranger_failures.get(chat_id, 0) + 1
+                    raise
+            return
+
         # /start + /help — command list
         if text.lower() in ("/start", "/help"):
             # Park an abandoned picker before wiping state so its tx aren't lost.
@@ -637,7 +727,7 @@ async def _handle_zalo_callback(cb: dict):
     """Fail closed until Zalo gets its own callback state and transport flow."""
     chat_id = str(cb.get("message", {}).get("chat", {}).get("id", ""))
     if ZALO_CHAT_ID and chat_id != ZALO_CHAT_ID:
-        print(f"[zalo] callback rejected non-admin: {chat_id}")
+        print(f"[zalo] callback rejected non-admin …{chat_id[-4:]}")   # masked, as for text (FT-026)
         return
     print("[zalo] inline callback ignored: channel-safe callback routing is not implemented")
 
@@ -677,7 +767,7 @@ def _zalo_slugify_label(name: str) -> str:
     nid = re.sub(r"[\u0300-\u036f]", "", nid)
     nid = re.sub(r"[^\w\s]", "", nid)
     nid = re.sub(r"\s+", "_", nid.strip())
-    return re.sub(r"[^a-z0-9_]", "", nid) or "custom"
+    return re.sub(r"[^a-z0-9_]", "", nid)[:sh.BUCKET_ID_MAX] or "custom"   # FT-028: fits callback_data
 
 
 async def _handle_zalo_category_reply(
@@ -1071,9 +1161,10 @@ async def _zalo_handle_cb_learn_mcc(chat_id: str, text: str, state: dict, state_
         try:
             tx_row = sh.get_transaction_row(row_num)
             description = tx_row[5] if len(tx_row) > 5 else ""
-            keyword = sh.extract_keyword_from_description(description)
+            # FT-030: same learning as Telegram: the merchant behind a gateway, stored exact.
+            keyword = sh.extract_keyword_from_description(description, specific=True)
             if keyword:
-                sh.add_mcc_exclusion(keyword, notes=f"declined from tx row {row_num}")
+                sh.add_mcc_exclusion(sh.exact_pattern(keyword), notes=f"declined from tx row {row_num}")
                 await _zalo_send(chat_id, _tr("main.zalo_handle_cb_learn_mcc.2", keyword=keyword))
             else:
                 await _zalo_send(chat_id, _tr("main.zalo_handle_cb_learn_mcc.3"))
@@ -1095,13 +1186,13 @@ async def _zalo_handle_cb_learn_mcc(chat_id: str, text: str, state: dict, state_
     try:
         tx_row = sh.get_transaction_row(row_num)
         description = tx_row[5] if len(tx_row) > 5 else ""
-        keyword = sh.extract_keyword_from_description(description)
+        keyword = sh.extract_keyword_from_description(description, specific=True)   # FT-030
         if not keyword:
             await _zalo_send(chat_id, _tr("main.zalo_handle_cb_learn_mcc.6"))
             return
 
         added = sh.add_mcc_map(
-            pattern=keyword, mcc_code=mcc_code,
+            pattern=sh.exact_pattern(keyword), mcc_code=mcc_code,
             mcc_label=mcc_name, notes=f"learned from tx row {row_num}",
         )
 
@@ -2326,19 +2417,12 @@ async def _zalo_manage_handle_add_name(
     chat_id: str, text: str, state: dict, state_key: str
 ):
     """Handle new category name input."""
-    import unicodedata
     name = text.strip()
     if not name:
         await messenger.send_text(_tr("main.zalo_manage_handle_add_name.1"), channel="zalo", recipient_id=chat_id)
         return
 
-    nid = unicodedata.normalize("NFD", name.lower())
-    nid = re.sub(r"[\u0300-\u036f]", "", nid)
-    nid = re.sub(r"[^\w\s]", "", nid)
-    nid = re.sub(r"\s+", "_", nid.strip())
-    nid = re.sub(r"[^a-z0-9_]", "", nid)
-    if not nid:
-        nid = "custom"
+    nid = _zalo_slugify_label(name)
 
     month_key = state.get("month_key", "")
     existing = sh.get_active_buckets(month_key, force_refresh=True)
@@ -2925,58 +3009,58 @@ async def _monthly_allocation_with_zalo():
             print(f"[cron] Zalo allocation prompt failed (non-fatal): {e}")
 
 
-def _cron_authorized(secret: str, authorization: str | None = None) -> bool:
-    """When CRON_SECRET is set, /trigger/* callers must present it.
+def _cron_authorized(authorization: str | None) -> bool:
+    """/trigger/* callers must present ``Authorization: Bearer <CRON_SECRET>``.
 
-    Prefer ``Authorization: Bearer <secret>``. A query string is copied into
-    every access log and proxy the request passes through, and a cron secret
-    is long-lived, so a URL is the wrong place to carry one. ``?secret=`` is
-    still accepted so an existing crontab keeps working unchanged.
+    Header only: a query string is copied into the reverse proxy's access log
+    (Traefik keeps RequestPath with its query) and every hop in between, and
+    the cron secret is long-lived. Every caller (GitHub cron, crontab.txt,
+    scripts/noti_reprocess.py) already sends the header.
 
-    Unset → legacy open behavior (warned at startup).
+    Fails closed: with no CRON_SECRET configured nothing is authorized.
     """
-    if not CRON_SECRET:
-        return True
-    if authorization:
-        scheme, _, value = authorization.partition(" ")
-        if scheme.lower() in ("bearer", "apikey"):
-            value = value.strip()
-            if value and hmac_mod.compare_digest(value, CRON_SECRET):
-                return True
-    return hmac_mod.compare_digest(secret or "", CRON_SECRET)
+    if not CRON_SECRET or not authorization:
+        return False
+    scheme, _, value = authorization.partition(" ")
+    if scheme.lower() not in ("bearer", "apikey"):
+        return False
+    value = value.strip()
+    # Bytes, not str: compare_digest raises TypeError on a non-ASCII str, which
+    # turned a stray byte in the header into a 500 instead of a 403 (FT-040).
+    return bool(value) and hmac_mod.compare_digest(value.encode("utf-8"), CRON_SECRET.encode("utf-8"))
 
 
 @app.post("/trigger/weekly")
-async def trigger_weekly(secret: str = Query(default=""), authorization: str | None = Header(default=None)):
-    if not _cron_authorized(secret, authorization):
+async def trigger_weekly(authorization: str | None = Header(default=None)):
+    if not _cron_authorized(authorization):
         return JSONResponse({"error": True, "message": "invalid cron secret"}, status_code=403)
-    asyncio.create_task(run_weekly_summary())
+    _spawn(run_weekly_summary())
     return {"ok": True}
 
 
 @app.post("/trigger/monthly-report")
-async def trigger_monthly_report(secret: str = Query(default=""), authorization: str | None = Header(default=None)):
-    if not _cron_authorized(secret, authorization):
+async def trigger_monthly_report(authorization: str | None = Header(default=None)):
+    if not _cron_authorized(authorization):
         return JSONResponse({"error": True, "message": "invalid cron secret"}, status_code=403)
-    asyncio.create_task(run_monthly_report())
+    _spawn(run_monthly_report())
     return {"ok": True}
 
 
 @app.post("/trigger/monthly-allocation")
-async def trigger_monthly_allocation(secret: str = Query(default=""), authorization: str | None = Header(default=None)):
-    if not _cron_authorized(secret, authorization):
+async def trigger_monthly_allocation(authorization: str | None = Header(default=None)):
+    if not _cron_authorized(authorization):
         return JSONResponse({"error": True, "message": "invalid cron secret"}, status_code=403)
-    asyncio.create_task(_monthly_allocation_with_zalo())
+    _spawn(_monthly_allocation_with_zalo())
     return {"ok": True}
 
 
 @app.post("/trigger/auto-alloc-fallback")
-async def trigger_auto_alloc_fallback(secret: str = Query(default=""), authorization: str | None = Header(default=None)):
+async def trigger_auto_alloc_fallback(authorization: str | None = Header(default=None)):
     """Cron fires this 1h after monthly-allocation prompt.
     If the current month still has no buckets, auto-copy previous month's budget."""
-    if not _cron_authorized(secret, authorization):
+    if not _cron_authorized(authorization):
         return JSONResponse({"error": True, "message": "invalid cron secret"}, status_code=403)
-    asyncio.create_task(_auto_alloc_fallback())
+    _spawn(_auto_alloc_fallback())
     return {"ok": True}
 
 
@@ -3036,27 +3120,27 @@ async def _auto_alloc_fallback():
 
 
 @app.post("/trigger/daily-recap")
-async def trigger_daily_recap(secret: str = Query(default=""), authorization: str | None = Header(default=None)):
-    if not _cron_authorized(secret, authorization):
+async def trigger_daily_recap(authorization: str | None = Header(default=None)):
+    if not _cron_authorized(authorization):
         return JSONResponse({"error": True, "message": "invalid cron secret"}, status_code=403)
-    asyncio.create_task(send_daily_recap())
-    asyncio.create_task(run_noti_inbox_maintenance())
+    _spawn(send_daily_recap())
+    _spawn(run_noti_inbox_maintenance())
     return {"ok": True}
 
 
 @app.post("/trigger/noti-inbox-maintenance")
-async def trigger_noti_inbox_maintenance(secret: str = Query(default=""), authorization: str | None = Header(default=None)):
+async def trigger_noti_inbox_maintenance(authorization: str | None = Header(default=None)):
     """Daily: delete Noti Inbox rows older than NOTI_INBOX_RETENTION_DAYS (they hold notification text).
     Scheduled on its own because /trigger/daily-recap is not scheduled anywhere (phase1.md, decision 5)."""
-    if not _cron_authorized(secret, authorization):
+    if not _cron_authorized(authorization):
         return JSONResponse({"error": True, "message": "invalid cron secret"}, status_code=403)
-    asyncio.create_task(run_noti_inbox_maintenance())
+    _spawn(run_noti_inbox_maintenance())
     return {"ok": True}
 
 
 @app.post("/trigger/noti-reprocess")
 async def trigger_noti_reprocess(
-    secret: str = Query(default=""), authorization: str | None = Header(default=None),
+    authorization: str | None = Header(default=None),
     since: str = Query(default=""), dry_run: str = Query(default="1"), limit: str = Query(default=""),
     include_capture: str = Query(default="0"), include_unmarked: str = Query(default="0"),
     after_row: str = Query(default=""),
@@ -3073,7 +3157,7 @@ async def trigger_noti_reprocess(
     for a bad since / limit / after_row (checked after the secret, so a caller without it learns nothing about the
     route).
     """
-    if not _cron_authorized(secret, authorization):
+    if not _cron_authorized(authorization):
         return JSONResponse({"error": True, "message": "invalid cron secret"}, status_code=403)
     try:
         since_at = noti_reprocess.parse_since(since)
@@ -3104,6 +3188,22 @@ async def trigger_noti_reprocess(
     return result
 
 
+@app.post("/trigger/selfcheck")
+async def trigger_selfcheck(request: Request, authorization: str | None = Header(default=None)):
+    """Daily (cron.yml): Telegram still delivers this bot's updates to the host this request came in on (FT-011).
+
+    200 {"ok": true} only when the webhook points here (same host, path /webhook), with no delivery error in the
+    last hour and fewer than 50 updates queued; otherwise 503 with each check as a boolean, which fails the scheduled
+    run and opens a GitHub issue. Neither the token nor the webhook URL is ever answered or logged.
+    """
+    if not _cron_authorized(authorization):
+        return JSONResponse({"error": True, "message": "invalid cron secret"}, status_code=403)
+    checks = await selfcheck.telegram_webhook_checks(request.url.hostname or "")
+    if all(checks.values()):
+        return {"ok": True}
+    return JSONResponse({"ok": False, **checks}, status_code=503)
+
+
 
 # ─── Health check ─────────────────────────────────────────────
 @app.get("/healthz")
@@ -3113,7 +3213,8 @@ async def healthz():
 
 @app.get("/")
 async def health():
-    return {"status": "ok", "bot": "Financial Tracking Bot"}
+    # No product name (FT-041): it told anyone scanning the host what runs here.
+    return {"status": "ok"}
 
 
 # ─── Main dispatcher ──────────────────────────────────────────
@@ -3225,13 +3326,10 @@ async def _handle_message(message: dict):
 
     # Commands take priority — clear any pending multi-step state so the user
     # doesn't get stuck (e.g. typing /report while in await_manage_amount).
-    # The pending_tx_queue survives the clear so queued transactions aren't lost.
+    # clear_state keeps pending_tx_queue (set_state carries it, FT-017), so
+    # queued transactions survive in one Sheets write.
     if text.startswith("/"):
-        pending = state.get("pending_tx_queue") or []
         sh.clear_state(CHAT_ID)
-        if pending:
-            preserved = sh.get_state(CHAT_ID) or {}
-            sh.set_state(CHAT_ID, {**preserved, "pending_tx_queue": pending})
         await _handle_command(text)
         return
 
@@ -3549,11 +3647,15 @@ def _ctx_when(raw: str) -> str:
     return dt.strftime("%d/%m %H:%M") if dt else "—"
 
 
-def _ctx_line(tx: dict) -> str:
+def _ctx_line(tx: dict, markdown: bool = False) -> str:
+    """One picker line: plain for Zalo and button labels; with markdown=True the
+    memo goes in a code span like every other Telegram memo sink, so a domain in
+    it is shown as text, not a live link (FT-027)."""
     desc = tx["description"][:28] + "…" if len(tx["description"]) > 28 else tx["description"]
     amount = sh.fmt_amount(tx["amount"], tx["currency"])
     mark = "🚫 " if tx.get("is_cancelled") else ""
-    return f"{mark}{_ctx_when(tx['date'])} · -{amount} · {desc}"
+    head = f"{mark}{_ctx_when(tx['date'])} · -{amount} · "
+    return f"{md_safe(head)}`{md_safe(desc)}`" if markdown else head + desc
 
 
 async def _tg_cancel_tx_page(offset: int = 0, message_id: int | None = None):
@@ -3573,7 +3675,7 @@ async def _tg_cancel_tx_page(offset: int = 0, message_id: int | None = None):
     buttons = []
     for tx in txs:
         line = _ctx_line(tx)
-        msg += f"  {md_safe(line)}\n"
+        msg += f"  {_ctx_line(tx, markdown=True)}\n"
         label = line if len(line) <= 55 else line[:52] + "…"
         buttons.append([{"text": label, "callback_data": f"ctx_pick_{tx['row_num']}"}])
 
@@ -3756,8 +3858,14 @@ async def _tg_cmd_pending():
 
     state = sh.get_state(CHAT_ID) or {}
     pending = state.get("pending_tx_queue") or []
+    # FT-017: the queue keeps its newest items (sheets.set_state); say once how
+    # many older ones fell out. Every write below resets the count.
+    dropped = int(state.get("pending_tx_dropped") or 0)
+    notice = _tr("main.tg_cmd_pending.dropped", n=dropped) if dropped else ""
     if not pending:
-        await tg.send_text(_tr("main.tg_cmd_pending.1"))
+        if dropped:
+            sh.set_state(CHAT_ID, {**state, "pending_tx_dropped": 0})
+        await tg.send_text(notice + _tr("main.tg_cmd_pending.1"))
         return
 
     # Drop anything categorized meanwhile (e.g. on Zalo) — the same guard
@@ -3774,8 +3882,8 @@ async def _tg_cmd_pending():
         item = candidate
         break
     if item is None:
-        sh.set_state(CHAT_ID, {**state, "pending_tx_queue": []})
-        await tg.send_text(_tr("main.tg_cmd_pending.2"))
+        sh.set_state(CHAT_ID, {**state, "pending_tx_queue": [], "pending_tx_dropped": 0})
+        await tg.send_text(notice + _tr("main.tg_cmd_pending.2"))
         return
 
     row_num = item["row_num"]
@@ -3803,6 +3911,7 @@ async def _tg_cmd_pending():
         "tx_direction": item.get("tx_direction", "out"),
         "tx_date": item.get("tx_date", ""),
         "pending_tx_queue": pending,  # preserve the remaining queue
+        "pending_tx_dropped": 0,
     })
 
     frequent = sh.get_frequent_categories(3)
@@ -3810,7 +3919,7 @@ async def _tg_cmd_pending():
                                       frequent_ids=frequent,
                                       include_transfer=item.get("tx_direction", "out") == "out")
     await tg.send_with_buttons(
-        _tr("main.tg_cmd_pending.5", v=sh.fmt_amount(amount, currency), v2=md_safe(description), remaining_note=remaining_note),
+        notice + _tr("main.tg_cmd_pending.5", v=sh.fmt_amount(amount, currency), v2=md_safe(description), remaining_note=remaining_note),
         buttons,
     )
 

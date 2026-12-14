@@ -87,6 +87,7 @@ STRINGS: dict[str, str] = {
     "al.invalid_number":    "⚠️ Số không hợp lệ. Thử lại (VD: `3000000`, `3tr`, `500k` — hoặc `0` để chỉ theo dõi).",
     "al.negative":          "⚠️ Số phải ≥ 0. `0` = chỉ theo dõi không cap.",
     "al.new_name_prompt":   "📝 Tên mục mới? _(VD: Hanoi Trip)_",
+    "al.add_duplicate_id":  "⚠️ *{name}* được rút gọn thành id `{id}`, mà id này đã có mục khác dùng.\nNhập tên khác:",
     "al.summary_title":     "✅ *Ngân sách {month}:*",
     "al.summary_total":     "Tổng đã đặt",
     "al.summary_add_more":  "Thêm mục nữa?",
@@ -154,6 +155,11 @@ STRINGS: dict[str, str] = {
     "tx.budget_bar":        "{name}: {spent}/{budget} {bar} {pct}%",
     "tx.over_budget":       "⚠️ *{name}* — vượt {pct}% budget!",
     "tx.near_budget":       "🔔 *{name}* — đã dùng {pct}% budget",
+    # A recorded expense whose category picker never reached the owner (handlers/sepay.py, FT-014).
+    "sepay.followup_failed": (
+        "⚠️ Dòng {row} (`{description}`, {amount}) đã được ghi nhưng bot không hiện được bảng chọn mục. "
+        "Dùng /recat {row} để phân loại."
+    ),
 
     # ── /cashback ─────────────────────────────────────────────
     "cb.title":             "💳 *Cashback — {name}*",
@@ -209,7 +215,7 @@ STRINGS: dict[str, str] = {
     "cb.mcc_not_found":     "⚠️ Không thấy pattern `{pattern}` đang bật. Xem lại danh sách ở trên.",
     "cb.mcc_del_need_input": "⚠️ Cần `del <pattern>` (vd `del WINMART`).",
     "cb.mcc_renamed":       "✏️ Đổi keyword `{old}` → `{new}`. MCC và nhãn giữ nguyên.",
-    "cb.mcc_ren_need_input": "⚠️ Cần `ren <cũ> <mới>` (vd `ren WIMART WINMART`).",
+    "cb.mcc_ren_need_input": "⚠️ Cần `ren <cũ> <mới>` (vd `ren WIMART WINMART`). Tên có dấu cách thì để trong ngoặc kép: `ren \"SIEUTHIABC HCM\" SIEUTHIABC`.",
     "cb.mcc_ren_conflict":  "⚠️ Đã có pattern `{pattern}` đang bật. Xoá một trong hai trước (`del <pattern>`), rồi đổi tên.",
     "cb.mcc_ren_same":      "ℹ️ `{pattern}` vốn đã là tên đó rồi.",
     "cb.mcc_skipped":       "🚫 `{pattern}` sẽ không tính cashback nữa, và bot cũng thôi hỏi về nó.",
@@ -300,6 +306,12 @@ STRINGS: dict[str, str] = {
 
     # ── Noti ingest alerts (handlers/noti_alerts.py) ──────────
     # Never carry notification text: bank label, row number, time and counts only.
+    # handlers/sepay.py, at most once a day: bank code and time only, never the memo.
+    "tx.alert.future_dated": (
+        "⚠️ Một giao dịch *{bank}* ghi thời gian {time}, muộn hơn lúc bot nhận được, nên CHƯA được ghi "
+        "(tab \"{tab}\", lý do `future_dated`). Nếu là giao dịch thật, kiểm tra app ngân hàng và ghi tay. "
+        "Hôm nay bot không báo thêm về loại này."
+    ),
     "noti.alert.parse_failed": (
         "⚠️ Noti của *{bank}* trông giống giao dịch nhưng bot chưa đọc được "
         "(dòng {row} trong tab Noti Inbox). Giao dịch này CHƯA được ghi: kiểm tra app "
@@ -324,6 +336,16 @@ STRINGS: dict[str, str] = {
         "⚠️ {count} noti chưa ghi được sau nhiều lần bot tự thử lại (Google Sheets có thể đang quá hạn mức hoặc lỗi). "
         "Các noti này còn trong tab Noti Inbox với status `error`: khi Sheets ổn lại, chạy `scripts/noti_reprocess.py` "
         "(hoặc đợi lần lỗi tiếp theo kích hoạt thêm một đợt thử lại)."
+    ),
+    "noti.alert.push_deferred": (
+        "⏳ Noti ngân hàng vượt giới hạn `{budget}` của bot: bot vẫn lưu chúng trong tab Noti Inbox "
+        "(note `deferred`) và tự ghi sổ sau, bắt đầu từ khoảng 11 phút nữa. Nhiều giao dịch của chính bạn dồn "
+        "vào một lúc cũng gây ra việc này. Nếu đó không phải giao dịch của bạn, có thể ai đó đang chuyển cho bạn "
+        "nhiều khoản nhỏ, hoặc `NOTI_SECRET` đã bị lộ: khi đó hãy đổi token."
+    ),
+    "noti.alert.push_refused": (
+        "⚠️ Một số noti ngân hàng bị từ chối (429, không được lưu) và Shortcut trên iPhone sẽ không gửi lại. "
+        "Kiểm tra app ngân hàng; nếu không phải bạn, `NOTI_SECRET` có thể đã bị lộ."
     ),
 
     # ── Own-account transfers, account line, /accounts rename ──

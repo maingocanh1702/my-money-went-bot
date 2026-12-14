@@ -17,6 +17,7 @@ on:
     - cron: "0 13 * * 0"     # weekly              — 20:00 ICT Chủ nhật
     - cron: "0 14 28-31 * *" # monthly-report      — 21:00 ICT (handler tự check ngày cuối tháng)
     - cron: "30 19 * * *"    # noti-inbox-maintenance — 02:30 ICT hằng ngày (xoá dòng Noti Inbox quá hạn)
+    - cron: "17 1 * * *"     # selfcheck           — 08:17 ICT daily: Telegram still delivers here (FT-011)
   workflow_dispatch:
     inputs:
       endpoint:
@@ -31,6 +32,7 @@ on:
           - auto-alloc-fallback
           - daily-recap
           - noti-inbox-maintenance
+          - selfcheck
 
 env:
   # REPLACE THIS with your own deployment URL, and add a CRON_SECRET repository
@@ -43,6 +45,10 @@ jobs:
   fire:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # issues: write is for the failure report below, nothing else (FT-008).
+    permissions:
+      contents: read
+      issues: write
     steps:
       # Upstream ships BOT_URL as a placeholder, so on this repository every
       # scheduled run posted to a host that does not resolve and went red —
@@ -71,6 +77,7 @@ jobs:
               "0 13 * * 0")     ep="weekly" ;;
               "0 14 28-31 * *") ep="monthly-report" ;;
               "30 19 * * *")    ep="noti-inbox-maintenance" ;;
+              "17 1 * * *")     ep="selfcheck" ;;
               *) echo "unknown schedule: ${{ github.event.schedule }}"; exit 1 ;;
             esac
           fi
@@ -83,9 +90,34 @@ jobs:
           # The secret goes in a header, not the query string: a URL is copied
           # into the runner log, the bot host's access log, and every proxy in
           # between, and CRON_SECRET is long-lived.
-          code=$(curl -s -o /tmp/resp.txt -w "%{http_code}" -X POST \
+          # --max-time: a hang must fail this step; a job that hits
+          # timeout-minutes is cancelled, and a cancel reports nothing.
+          code=$(curl -sS --max-time 60 -o /tmp/resp.txt -w "%{http_code}" -X POST \
             -H "Authorization: Bearer ${{ secrets.CRON_SECRET }}" \
             "$BOT_URL/trigger/${{ steps.ep.outputs.endpoint }}")
           echo "HTTP $code"
           cat /tmp/resp.txt
           [ "$code" = "200" ]
+
+      # FT-008: this workflow failed 2026-10-18..31 and 2026-12-12..14 and
+      # nobody knew. A failure opens an issue, or comments on the open one, so
+      # GitHub notifies the owner: a channel a stolen bot token cannot mute.
+      - name: Report the failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ENDPOINT: ${{ steps.ep.outputs.endpoint }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Scheduled trigger failed"
+          body="Endpoint: ${ENDPOINT:-unresolved}. Run: $RUN_URL"
+          open=$(gh issue list --state open --limit 100 --json number,title \
+            --jq "map(select(.title == \"$title\"))[0].number // empty")
+          if [ -n "$open" ]; then
+            gh issue comment "$open" --body "$body"
+          else
+            # An owner that cannot be assigned (an organisation) must not stop the report.
+            gh issue create --title "$title" --body "$body" --assignee "$GITHUB_REPOSITORY_OWNER" \
+              || gh issue create --title "$title" --body "$body"
+          fi

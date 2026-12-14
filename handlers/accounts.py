@@ -703,7 +703,9 @@ async def handle_assign_callback(parts: list[str], message_id: int):
     rows: list[int] = state.get("assign_rows") or []
     slug: str = state.get("assign_slug") or ""
 
-    if not rows or not slug:
+    # FT-012: the button names the account it previewed; the state holds only
+    # the latest preview. An older button must not apply another slug's rows.
+    if not rows or not slug or "_".join(parts[2:]) != slug:
         await tg.edit_message(
             message_id,
             _tr("accounts.handle_assign_callback.2"),

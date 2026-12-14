@@ -159,3 +159,21 @@ async def test_a_picker_for_a_different_row_is_left_alone(world, picker_world):
     assert state["step"] == "await_parent" and state["amount"] == 7_000
     assert state.get("pending_tx_queue") == []          # the paired one left the queue
     assert picker_world == []                            # the live picker was not edited
+
+
+@freeze_time(FROZEN)
+@pytest.mark.asyncio
+async def test_retiring_the_picker_drops_the_paired_row_from_the_queue(world, picker_world):
+    """Review of FT-017: with the paired row as the queue's only item, `kept` was
+    empty, nothing was written, and clear_state carried the old queue over."""
+    await sepay.handle_sepay_webhook(_payload("out", "A1", TCB))
+    state = sh.get_state(sepay.CHAT_ID)
+    itself = {"row_num": state["row_num"], "amount": 1, "currency": "VND", "description": "x",
+              "tx_direction": "out", "tx_date": "2026-05-25"}
+    sh.set_state(sepay.CHAT_ID, {**state, "pending_tx_queue": [itself]})
+
+    await sepay.handle_sepay_webhook(_payload("in", "B1", TPB, when="2026-05-25 14:01:00"))
+
+    after = sh.get_state(sepay.CHAT_ID) or {}
+    assert not after.get("pending_tx_queue")
+    assert after.get("step") in (None, "")

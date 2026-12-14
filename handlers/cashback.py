@@ -617,6 +617,24 @@ async def _tg_mcc_prompt(account_id: str):
 
 
 _MCC_CODE = re.compile(r"^\d{4}$")
+# Straight, and the curly pair a phone keyboard types instead (FT-030).
+_QUOTES = '"\u201c\u201d'
+# A name of several words in quotes, or one word: ren "sieuthiabc hcm" sieuthiabc.
+_MCC_NAME = re.compile(r'["\u201c\u201d]([^"\u201c\u201d]*)["\u201c\u201d]|(\S+)')
+
+
+def _stored_mcc_pattern(typed: str) -> str:
+    """The MCC-map row a name typed in chat means.
+
+    FT-030: a learned rule is stored quoted (sh.exact_pattern). Named with or
+    without its quotes, it is that row, unless the owner has a bare row of the same
+    name. Anything else is the bare name: a rule the owner types is a substring rule,
+    never an accidental exact one.
+    """
+    bare = sh._normalize_for_match(typed).strip(_QUOTES)
+    learned = sh.exact_pattern(bare)
+    known = {m["pattern"] for m in sh.get_mcc_map()}
+    return learned if bare not in known and learned in known else bare
 
 
 async def handle_cashback_mcc_input(text: str, state: dict):
@@ -644,10 +662,12 @@ async def handle_cashback_mcc_input(text: str, state: dict):
     parts = (text or "").split()
 
     if parts and parts[0].lower() in ("skip", "bo", "bỏ", "noCB".lower()):
-        if len(parts) < 2:
+        # The whole phrase, unquoted (FT-030): "skip circle k" used to skip every
+        # "circle…", and a quoted "circle k" was stored as an exact key nothing has.
+        pattern = " ".join(parts[1:]).strip(_QUOTES)
+        if not pattern:
             await tg.send_text(t("cb.mcc_skip_need_input"))
             return
-        pattern = parts[1]
         ok = sh.add_mcc_exclusion(pattern, notes="skipped from /cashback mcc")
         sh.set_state(CHAT_ID, {"step": "cashback"})
         await tg.send_text(t("cb.mcc_skipped", pattern=pattern) if ok
@@ -656,10 +676,10 @@ async def handle_cashback_mcc_input(text: str, state: dict):
         return
 
     if parts and parts[0].lower() in ("unskip", "bochan", "unbo"):
-        if len(parts) < 2:
+        pattern = " ".join(parts[1:]).strip(_QUOTES)   # a learned key is two words (FT-030)
+        if not pattern:
             await tg.send_text(t("cb.mcc_unskip_need_input"))
             return
-        pattern = parts[1]
         ok = sh.remove_mcc_exclusion(pattern)
         sh.set_state(CHAT_ID, {"step": "cashback"})
         await tg.send_text(t("cb.mcc_unskipped", pattern=pattern) if ok
@@ -668,11 +688,15 @@ async def handle_cashback_mcc_input(text: str, state: dict):
         return
 
     if parts and parts[0].lower() in ("ren", "rename", "sua", "sửa", "edit"):
-        if len(parts) < 3:
+        # FT-030: a learned rule is reached by its name, quoted when it is two words.
+        # Exactly two names: with the quotes forgotten, "ren sieuthiabc hn sieuthiabc"
+        # renamed sieuthiabc to "hn", a rule every "... TP HN" description contains.
+        names = [quoted or word for quoted, word in _MCC_NAME.findall(text)][1:]
+        if len(names) != 2:
             await tg.send_text(t("cb.mcc_ren_need_input"))
             return
-        old_pat, new_pat = parts[1], parts[2]
-        result = sh.rename_mcc_map(old_pat, new_pat)
+        old_pat, new_pat = names[0], names[1].strip(_QUOTES)
+        result = sh.rename_mcc_map(_stored_mcc_pattern(old_pat), new_pat)
         if result == "renamed":
             sh.set_state(CHAT_ID, {"step": "cashback"})
             await tg.send_text(t("cb.mcc_renamed", old=old_pat, new=new_pat))
@@ -685,11 +709,12 @@ async def handle_cashback_mcc_input(text: str, state: dict):
         return
 
     if parts and parts[0].lower() in ("del", "xoa", "xóa", "delete", "rm"):
-        if len(parts) < 2:
+        pattern = " ".join(parts[1:]).strip(_QUOTES)
+        if not pattern:
             await tg.send_text(t("cb.mcc_del_need_input"))
             return
-        pattern = parts[1]
-        ok = sh.deactivate_mcc_map(pattern)
+        # FT-030: a learned rule is stored quoted (sh.exact_pattern); reach it with or without quotes.
+        ok = any([sh.deactivate_mcc_map(pattern), sh.deactivate_mcc_map(sh.exact_pattern(pattern))])
         sh.set_state(CHAT_ID, {"step": "cashback"})
         await tg.send_text(t("cb.mcc_deleted", pattern=pattern) if ok
                            else t("cb.mcc_not_found", pattern=pattern))
@@ -706,7 +731,9 @@ async def handle_cashback_mcc_input(text: str, state: dict):
         return
 
     label = " ".join(parts[2:]) if len(parts) > 2 else ""
-    result = sh.set_mcc_map(pattern, mcc, label)
+    # FT-030: named bare, a learned rule is re-pointed itself: a bare twin of the
+    # same length would lose the tie to it and change nothing.
+    result = sh.set_mcc_map(_stored_mcc_pattern(pattern), mcc, label)
     sh.set_state(CHAT_ID, {"step": "cashback"})
     msg = {
         "added":   t("cb.mcc_added", pattern=pattern, mcc=mcc),
@@ -1504,7 +1531,9 @@ async def _learn_apply_mcc(row_num: int, mcc_code: str, message_id: int):
         description = tx_row[5] if len(tx_row) > 5 else ""
         amount = sh._parse_amount(tx_row[7]) if len(tx_row) > 7 else 0
 
-        keyword = sh.extract_keyword_from_description(description)
+        # FT-030: the merchant's own two-word key, stored quoted, so this tap
+        # labels this merchant only — not its gateway or its first word.
+        keyword = sh.extract_keyword_from_description(description, specific=True)
         if not keyword:
             await tg.edit_message(message_id,
                 t("cb.learn_no_kw"), [])
@@ -1522,7 +1551,7 @@ async def _learn_apply_mcc(row_num: int, mcc_code: str, message_id: int):
 
         # Add to MCC Map (auto-apply for future)
         added = sh.add_mcc_map(
-            pattern=keyword,
+            pattern=sh.exact_pattern(keyword),
             mcc_code=mcc_code,
             mcc_label=mcc_label_clean,
             notes=f"learned from tx row {row_num}",
@@ -1554,18 +1583,24 @@ async def _learn_apply_mcc(row_num: int, mcc_code: str, message_id: int):
             pass
 
 
+# FT-030: a tap on a description that names no merchant (only a gateway, or a
+# parser's stand-in for a missing memo) learns nothing; this is where to skip it.
+_SKIP_BY_HAND = "\n/cashback → 🏷️ MCC → `skip <pattern>`"
+
+
 async def _learn_exclude(row_num: int, message_id: int):
     """User said 'no cashback' → add keyword to exclusion list."""
     try:
         tx_row = sh.get_transaction_row(row_num)
         description = tx_row[5] if len(tx_row) > 5 else ""
 
-        keyword = sh.extract_keyword_from_description(description)
+        # FT-030: exactly this merchant (see _learn_apply_mcc).
+        keyword = sh.extract_keyword_from_description(description, specific=True)
         if keyword:
-            sh.add_mcc_exclusion(keyword, notes=f"declined from tx row {row_num}")
+            sh.add_mcc_exclusion(sh.exact_pattern(keyword), notes=f"declined from tx row {row_num}")
             msg = t("cb.learn_excl", keyword=keyword)
         else:
-            msg = t("cb.learn_skip")
+            msg = t("cb.learn_no_kw") + _SKIP_BY_HAND   # nothing learned: the bot will ask again
 
         await tg.edit_message(message_id, msg, [])
     except Exception as e:
@@ -1583,7 +1618,8 @@ async def _learn_wrong(row_num: int, message_id: int):
        so the exclusion pattern is longer than the MCC pattern.
     2. Add it to MCC Exclusions.
     3. Void the cashback entry for this transaction.
-    4. Future txs matching this specific pattern auto-skip (exclusion wins by length).
+    4. Future txs of exactly this merchant auto-skip (exclusion wins by length);
+       it is stored quoted (FT-030), so "SHOPEE FOODIE" is not caught by it.
 
     Example: MCC Map has "shopee" (6 chars) → 5262.
     User taps "Sai" on "SHOPEE FOOD ORDER 456".
@@ -1595,15 +1631,16 @@ async def _learn_wrong(row_num: int, message_id: int):
         tx_row = sh.get_transaction_row(row_num)
         description = tx_row[5] if len(tx_row) > 5 else ""
 
-        # Extract specific (multi-word) keyword for more precise exclusion
-        keyword_specific = sh.extract_keyword_from_description(description, specific=True)
-        keyword_broad = sh.extract_keyword_from_description(description, specific=False)
+        # Specific (multi-word) keyword for a more precise exclusion; it always
+        # starts with the broad one, so it is never the shorter of the two.
+        keyword = sh.extract_keyword_from_description(description, specific=True)
+        if not keyword:
+            # Nothing to remember, so the recompute below would rebuild the line and
+            # "voided" would be false: leave it, and say how to exclude it by hand.
+            await tg.edit_message(message_id, t("cb.learn_no_kw") + _SKIP_BY_HAND, [])
+            return
 
-        # Use specific keyword if it's longer than the broad one (more precise)
-        keyword = keyword_specific if len(keyword_specific) > len(keyword_broad) else keyword_broad
-
-        if keyword:
-            sh.add_mcc_exclusion(keyword, notes=f"wrong cashback from tx row {row_num}")
+        sh.add_mcc_exclusion(sh.exact_pattern(keyword), notes=f"wrong cashback from tx row {row_num}")
 
         # Void cashback for this transaction + recompute (will now hit exclusion)
         try:
@@ -1612,15 +1649,11 @@ async def _learn_wrong(row_num: int, message_id: int):
         except Exception:
             pass  # void is best-effort
 
-        if keyword:
-            msg = t("cb.learn_wrong", keyword=keyword)
-        else:
-            msg = t("cb.learn_voided")
-
-        await tg.edit_message(message_id, msg, [])
+        await tg.edit_message(message_id, t("cb.learn_wrong", keyword=keyword), [])
     except Exception as e:
         print(f"[cashback] learn_wrong error row={row_num}: {e}")
         try:
-            await tg.edit_message(message_id, t("cb.learn_voided"), [])
+            # Not "voided": the failure may well have come before anything was.
+            await tg.edit_message(message_id, t("cb.learn_skip"), [])
         except Exception:
             pass

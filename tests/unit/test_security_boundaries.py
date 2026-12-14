@@ -112,3 +112,60 @@ async def test_zalo_inline_callback_never_routes_to_telegram_handlers(monkeypatc
         "message": {"chat": {"id": "zalo-user"}, "message_id": "42"},
     })
     assert routed == []
+
+
+# ─── FT-003: oversized bodies are refused before any route reads them ───
+
+_OVER_CEILING = 300 * 1024   # the ceiling is 256 KiB (main.py, RequestBodyLimitMiddleware)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", ["/webhook", "/webhook/email", "/zalo/webhook"])
+async def test_oversized_declared_body_is_refused_before_the_route_parses_it(monkeypatch, path):
+    """FT-003: /webhook and /webhook/email read and json-parsed a body of any
+    size before checking a credential: a 50 MB body from a stranger cost about
+    100 MB of RAM in a 1 GB container, and a few in parallel could OOM the bot."""
+    from httpx import ASGITransport, AsyncClient
+    import main
+
+    monkeypatch.setattr(main, "ZALO_ENABLED", True)
+    body = b'{"update_id": 1, "content": "' + b"A" * _OVER_CEILING + b'"}'
+    async with AsyncClient(transport=ASGITransport(app=main.app), base_url="http://test") as client:
+        response = await client.post(path, content=body, headers={"Content-Type": "application/json"})
+    assert response.status_code == 413
+
+
+@pytest.mark.asyncio
+async def test_oversized_chunked_body_is_cut_off_at_the_ceiling():
+    """A chunked upload declares no Content-Length: the bytes are counted as they
+    arrive and the read stops at the ceiling. A route that catches the overflow
+    answers with its own error (400 here), never with the credential check."""
+    from httpx import ASGITransport, AsyncClient
+    import main
+
+    pulled = 0
+
+    async def chunks():
+        nonlocal pulled
+        yield b'{"secret": "x", "body": "'
+        for _ in range(64):                      # 64 x 64 KiB = 4 MiB offered
+            pulled += 1
+            yield b"A" * 65536
+        yield b'"}'
+
+    async with AsyncClient(transport=ASGITransport(app=main.app), base_url="http://test") as client:
+        response = await client.post("/webhook/email", content=chunks(),
+                                     headers={"Content-Type": "application/json"})
+    assert response.status_code in (400, 413)
+    assert pulled < 64                            # the route never buffered the whole body
+
+
+@pytest.mark.asyncio
+async def test_normal_sized_webhook_body_is_unaffected_by_the_ceiling(monkeypatch):
+    from httpx import ASGITransport, AsyncClient
+    import main
+
+    monkeypatch.setattr(main, "EMAIL_SECRET", "email-secret")
+    async with AsyncClient(transport=ASGITransport(app=main.app), base_url="http://test") as client:
+        response = await client.post("/webhook/email", json={"secret": "wrong", "body": "A" * 50_000})
+    assert response.status_code == 401

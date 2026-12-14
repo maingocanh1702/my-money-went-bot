@@ -309,7 +309,7 @@ EXTRA: dict[str, str] = {
     'sepay.handle_transaction.14': '💸 -{v}\n{v2}{description}\n\nGiao dịch đã ghi nhận. Hoàn tất thao tác hiện tại rồi gửi /pending để phân loại.',
     'sepay.handle_transaction.15': '-{v}\n{v2}{description}\n\nKhoản này thuộc mục nào?',
     'sepay.maybe_notify_cashback.1': '🎉 Đã đạt mốc chi tiêu — hoàn tiền kỳ này đã được kích hoạt!',
-    'sepay.ask_cashback_learn.1': '💳 *{v}* · {v2}\n{v3} — chưa nhận diện MCC\n\nChọn nhóm hoàn tiền:',
+    'sepay.ask_cashback_learn.1': '💳 *{v}* · `{v2}`\n{v3} — chưa nhận diện MCC\n\nChọn nhóm hoàn tiền:',
     'sepay.ask_cashback_learn.2': '❌ Không hoàn',
     'sepay.ask_cashback_learn.3': '{v} — chưa nhận diện MCC',
     'sepay.ask_cashback_learn.4': 'Chọn nhóm hoàn tiền:',

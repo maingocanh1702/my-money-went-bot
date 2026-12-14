@@ -276,8 +276,8 @@ async def test_recat_refuses_transfer_rows(fake_world, monkeypatch):
 
 def test_cron_authorized(monkeypatch):
     monkeypatch.setattr(main, "CRON_SECRET", "")
-    assert main._cron_authorized("") is True      # unset → legacy open
+    assert main._cron_authorized("Bearer ") is False   # unset → closed (FT-004)
     monkeypatch.setattr(main, "CRON_SECRET", "s3cret")
-    assert main._cron_authorized("s3cret") is True
-    assert main._cron_authorized("wrong") is False
+    assert main._cron_authorized("Bearer s3cret") is True
+    assert main._cron_authorized("Bearer wrong") is False
     assert main._cron_authorized("") is False

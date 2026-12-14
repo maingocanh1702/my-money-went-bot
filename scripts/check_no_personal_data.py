@@ -96,7 +96,9 @@ ALLOWED_MEDIA = {
     # Real capture of the shared Shortcut; server host and NOTI_SECRET replaced by placeholders, bottom bar cropped.
     "docs/screenshots/noti-ios-shortcut-all-banks.png",
 }
-APPS_SCRIPT_PLACEHOLDERS = ("SET_YOUR_RAILWAY_WEBHOOK_EMAIL_URL", "SET_EMAIL_SECRET_IN_APPS_SCRIPT")
+# The secret is a script property, never written in the file (FT-001), so only the URL carries a placeholder.
+APPS_SCRIPT_PLACEHOLDERS = ("SET_YOUR_RAILWAY_WEBHOOK_EMAIL_URL",)
+APPS_SCRIPT_SECRET_LITERAL = re.compile(r'const WEBHOOK_SECRET\s*=\s*"[^"]+"')
 
 TOKEN = re.compile(r"[A-Za-z0-9_.+@*-]{5,}")
 SEPAY_KEY = re.compile(r"sepay:([0-9]{6,})")
@@ -202,6 +204,11 @@ def main() -> int:
                         f"{rel}: expected the placeholder {placeholder}. The deployed Apps "
                         f"Script carries the real value; this file must not."
                     )
+            if APPS_SCRIPT_SECRET_LITERAL.search(text):
+                findings.append(
+                    f"{rel}: WEBHOOK_SECRET is a literal. Read it from the script property "
+                    f"WEBHOOK_SECRET instead (FT-001)."
+                )
 
     if findings:
         print("Personal data check FAILED:\n")

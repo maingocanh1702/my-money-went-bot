@@ -71,7 +71,7 @@ async def quarantine(payload: dict, fp: str) -> int | None:
     so the caller keeps answering 503 rather than acknowledging an email held nowhere."""
     from_addr = str(payload.get("from", ""))
     body = str(payload.get("body", ""))
-    bank = email_parser._bank_for_email(from_addr, body) or "?"
+    bank = email_parser._claimed_bank(from_addr, body) or "?"
     attempts = (_attempts.get(fp) or [0])[0]
     now = datetime.now(pytz.timezone(TIMEZONE)).strftime("%Y-%m-%d %H:%M:%S")
     row = sh.append_email_unparsed_row([

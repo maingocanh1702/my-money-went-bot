@@ -4,12 +4,12 @@
 # .github/workflows/cron.yml (same schedules, CRON_SECRET in GitHub secrets).
 # This file is the reference for a VPS deployment. Add with: crontab -e
 #
-# NOTE: if CRON_SECRET is set in .env, every URL below needs it or the
-# endpoint returns 403. Send it as a header — a query string is written to the
+# NOTE: CRON_SECRET is required (an empty one opens nothing); every call below
+# needs it or the endpoint returns 403. Send it as a header — a query string is written to the
 # server access log and to any proxy in between, and this secret is long-lived:
 #   curl -s -X POST -H "Authorization: Bearer <CRON_SECRET>" \
 #     "http://127.0.0.1:8000/trigger/weekly"
-# ?secret=<CRON_SECRET> is still accepted, so an existing crontab keeps working.
+# ?secret=<CRON_SECRET> is no longer accepted (403): the header is the only credential.
 
 # 1st of every month at 9:00 AM (ICT = UTC+7, so 02:00 UTC)
 0 2 1 * * curl -s -X POST -H "Authorization: Bearer <CRON_SECRET>" "http://127.0.0.1:8000/trigger/monthly-allocation"
@@ -28,6 +28,11 @@
 # Every day at 2:30 AM ICT (19:30 UTC the day before) — delete Noti Inbox rows older than
 # NOTI_INBOX_RETENTION_DAYS so raw notification text does not pile up in the sheet.
 30 19 * * * curl -s -X POST -H "Authorization: Bearer <CRON_SECRET>" "http://127.0.0.1:8000/trigger/noti-inbox-maintenance"
+
+# Every day at 8:17 AM ICT (01:17 UTC): ask Telegram whether its webhook still points at this bot
+# (FT-011). Call the PUBLIC URL: the check compares the webhook host with this request's Host.
+# Prints the HTTP code only when it is not 200, so cron mails you only on a failure.
+17 1 * * * curl -s -o /dev/null -w "%{http_code}\n" --max-time 60 -X POST -H "Authorization: Bearer <CRON_SECRET>" "https://<your-bot-host>/trigger/selfcheck" | grep -vx 200
 
 # (OPTIONAL — currently NOT scheduled anywhere) Daily recap at 11:00 PM ICT
 # (16:00 UTC). The endpoint exists and self-skips khi Daily Spending không có

@@ -595,7 +595,7 @@ def test_a_16_kb_hostile_body_is_handled_quickly(body):
     ("Account: 19031234561111", "Account: **********1111"),
     ("a 12345678 b 1234567890123 c 123", "a ****5678 b *********0123 c 123"),
     ("10,000,000 VND", "10,000,000 VND"),                         # grouped amounts have no run of 8
-    ("1234 5678 9012", "1234 5678 9012"),
+    ("1234 5678 9012", "**** **** 9012"),                         # FT-034: the same number in groups is masked too
     ("**********1111", "**********1111"),
     ("", ""),
     ("\uff11\uff12\uff13\uff14\uff15\uff16\uff17\uff18\uff19", "*****\uff16\uff17\uff18\uff19"),   # fullwidth
