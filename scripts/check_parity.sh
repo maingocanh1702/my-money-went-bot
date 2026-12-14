@@ -38,6 +38,10 @@ EXPECTED_DIVERGENCE=(
   .env.example                          # public-only: the Postgres source-of-truth variables
   railway.toml                          # public-only: this repo's deploy guide is Railway; private deploys a
                                         # Dockerfile on Dokploy
+  Dockerfile                            # private-only: the Dokploy image; this repo deploys on Railway (railway.toml)
+  .dockerignore                         # private-only: goes with that Dockerfile
+  .claude                               # private-only: the owner's local agent settings
+  tests/unit/test_email_unparsed.py     # same test, Techcombank sender there, Cake here
   tests/unit/test_noti_webhook.py       # one test skipped here: it needs the private Techcombank email parser
   docs/noti/README.md                   # setup steps name the deployment; private names its own service
   prompts                               # private-only: the build prompts for its own deployment
@@ -58,6 +62,7 @@ diff -rq \
   --exclude=knowledge --exclude=credentials.json --exclude=.env \
   --exclude=.DS_Store \
   --exclude=docs --exclude=.github --exclude=scripts --exclude=storage \
+  --exclude=security \
   --exclude='*.md' \
   "$PRIVATE" . 2>/dev/null | sed 's|^|  |' > /tmp/parity.$$ || true
 

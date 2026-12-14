@@ -142,14 +142,17 @@ def auto_pair(row_num: int) -> TransferOutcome | None:
         if len(sh.get_active_accounts()) < 2:
             return None                   # nothing to pair with; costs no Sheets read
         win = sh.TRANSFER_AUTO_WINDOW_MIN
-        cands = sh.find_transfer_counterparts(row_num, auto_window_minutes=win)
+        # One read of Transactions answers every question below: nothing is written until the pair is decided
+        # (an auto-paired leg used to cost five reads here, of a quota of ~60 a minute for the whole bot).
+        rows = sh.transactions_snapshot()
+        cands = sh.find_transfer_counterparts(row_num, auto_window_minutes=win, rows=rows)
         if len(cands) != 1:
             return None
         partner = cands[0]
-        if sh.find_transfer_counterparts(partner, auto_window_minutes=win) != [row_num]:
+        if sh.find_transfer_counterparts(partner, auto_window_minutes=win, rows=rows) != [row_num]:
             return None
 
-        row = sh._pad(sh.get_transaction_row(row_num) or [])
+        row = sh._pad(rows[row_num - 1])
         if (row[17] or "").strip().lower() in ("transfer", "cc_payment") or row[18].strip():
             return None
         if row[6] == "Tiền ra" and sh.is_confirmed(row):
@@ -166,8 +169,9 @@ def auto_pair(row_num: int) -> TransferOutcome | None:
         sh.mark_transfer_leg(in_row, linked_row=out_row)
         sh.link_transfer_rows(out_row, in_row)
 
-        out_facts = _facts(sh.get_transaction_row(out_row))
-        in_facts = _facts(sh.get_transaction_row(in_row))
+        # Amount, currency and account are what the pairing does not change: read from the snapshot.
+        out_facts = _facts(rows[out_row - 1])
+        in_facts = _facts(rows[in_row - 1])
         return TransferOutcome(
             "paired", row_num, partner_row=partner, amount=out_facts[0],
             currency=out_facts[1], from_name=_account_name(out_facts[2]),

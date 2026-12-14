@@ -112,8 +112,55 @@ def _get_spreadsheet():
     return _ss
 
 
+# A tab lookup (`Spreadsheet.worksheet(title)`) is one Sheets API READ: gspread fetches the spreadsheet's metadata
+# for every lookup. One pipeline run did dozens of them: of the ~50 reads an auto-paired transfer leg cost, about half
+# were tab lookups, against a quota of ~60 reads a minute shared by every entry point (2026-12-08: two transfers a
+# minute apart exhausted it, a notification was refused with 503 and its transaction was never recorded). The handle
+# of a tab carries no data, and every read and write through it addresses cells by the tab's TITLE, so a remembered
+# handle cannot read or write a stale value. What it can be is stale about the TAB: a renamed tab makes its ranges
+# fail (an APIError, fail-closed: nothing is written to the wrong place), a deleted and re-created one fails the
+# calls that address it by sheet id. Both clear themselves when the entry expires. A lookup that raises
+# WorksheetNotFound is never remembered, so a tab created later is found at once. The one thing a handle also
+# carries is the tab's SIZE (row_count, col_count), which only resize()/delete_rows() on that same handle keep
+# current (append_row grows the grid on the server without telling it): the two places that decide on it
+# (_auto_expand, _ensure_min_cols) take a fresh handle before they act on a size that says "grow".
+_WORKSHEET_TTL = 120.0
+_ws_handles: dict = {"ss": None, "tabs": {}}   # {name: (worksheet, remembered_at)} for the spreadsheet in "ss"
+
+
+def _worksheet(ss, name: str):
+    """`ss.worksheet(name)`, remembered for _WORKSHEET_TTL seconds. WorksheetNotFound passes through, unremembered."""
+    if _ws_handles["ss"] is not ss:           # another spreadsheet object (reconnect, a test's fake): start over
+        _ws_handles["ss"], _ws_handles["tabs"] = ss, {}
+    now = time.time()
+    hit = _ws_handles["tabs"].get(name)
+    if hit is not None and now - hit[1] < _WORKSHEET_TTL:
+        return hit[0]
+    ws = ss.worksheet(name)
+    _ws_handles["tabs"][name] = (ws, now)
+    return ws
+
+
+def _fresh_worksheet(ws):
+    """The authoritative handle of `ws`'s tab (one lookup), remembered in place of the old one; `ws` itself if the
+    lookup fails (a handle that is not in the spreadsheet)."""
+    try:
+        ss = _get_spreadsheet()
+        fresh = ss.worksheet(ws.title)
+    except Exception:
+        return ws
+    if _ws_handles["ss"] is ss:
+        _ws_handles["tabs"][ws.title] = (fresh, time.time())
+    return fresh
+
+
+def invalidate_worksheet_handles() -> None:
+    """Forget every remembered tab handle (a test, or after tabs were renamed or deleted by hand)."""
+    _ws_handles["ss"], _ws_handles["tabs"] = None, {}
+
+
 def _sheet(name: str):
-    return _get_spreadsheet().worksheet(name)
+    return _worksheet(_get_spreadsheet(), name)
 
 
 # ─── Formatting helpers ───────────────────────────────────────
@@ -156,6 +203,9 @@ def _auto_expand(ws, needed_row: int, batch_size: int = 1000) -> None:
     Google Sheets max is 10,000,000 cells — at 13 cols that's ~769k rows,
     so expanding by 1000 at a time is safe for years of ledger data.
     """
+    if needed_row <= ws.row_count:
+        return
+    ws = _fresh_worksheet(ws)          # the remembered size can lag behind the grid: decide on the real one
     current = ws.row_count
     if needed_row <= current:
         return
@@ -171,6 +221,9 @@ def _ensure_min_cols(ws, needed_col: int) -> None:
     and gspread raises rather than growing it — writing col V on a sheet still
     21 columns wide would fail for exactly the users with the oldest sheets.
     """
+    if needed_col <= ws.col_count:
+        return
+    ws = _fresh_worksheet(ws)
     current = ws.col_count
     if needed_col <= current:
         return
@@ -986,7 +1039,7 @@ def _noti_inbox_cells(values: dict) -> list[str]:
 def _existing_noti_inbox_tab():
     """The Noti Inbox tab, or None when it does not exist; never creates it."""
     try:
-        return _get_spreadsheet().worksheet(S.NOTI_INBOX)
+        return _sheet(S.NOTI_INBOX)
     except gspread.WorksheetNotFound:
         return None
 
@@ -1192,7 +1245,7 @@ def read_noti_inbox() -> list[dict]:
     returns [] and creates nothing (the export tool's --dry-run must write nothing).
     """
     try:
-        values = _get_spreadsheet().worksheet(S.NOTI_INBOX).get_all_values()
+        values = _sheet(S.NOTI_INBOX).get_all_values()
     except gspread.WorksheetNotFound:
         return []
     if not values:
@@ -1855,7 +1908,7 @@ def _ensure_keyword_rules_tab():
     """
     ss = _get_spreadsheet()
     try:
-        ws = ss.worksheet(S.KEYWORD_RULES)
+        ws = _worksheet(ss, S.KEYWORD_RULES)
     except gspread.WorksheetNotFound:
         ws = ss.add_worksheet(title=S.KEYWORD_RULES, rows=200, cols=5)
         ws.update("A1:E1", [["keyword", "bucket_id", "sub_label", "active", "created_at"]])
@@ -1908,7 +1961,7 @@ def _ensure_accounts_tab():
     """
     ss = _get_spreadsheet()
     try:
-        ws = ss.worksheet(S.ACCOUNTS)
+        ws = _worksheet(ss, S.ACCOUNTS)
     except gspread.WorksheetNotFound:
         ws = ss.add_worksheet(title=S.ACCOUNTS, rows=200, cols=len(ACCOUNTS_HEADER))
         last = _last_col_letter(len(ACCOUNTS_HEADER))
@@ -1926,7 +1979,7 @@ def _ensure_ledger_tab():
     """
     ss = _get_spreadsheet()
     try:
-        ws = ss.worksheet(S.LEDGER)
+        ws = _worksheet(ss, S.LEDGER)
     except gspread.WorksheetNotFound:
         ws = ss.add_worksheet(title=S.LEDGER, rows=500, cols=len(LEDGER_HEADER))
         ws.update("A1:I1", [LEDGER_HEADER])
@@ -1938,7 +1991,7 @@ def _ensure_pending_accounts_tab():
     """Create the Pending Accounts tab if it doesn't exist. Idempotent."""
     ss = _get_spreadsheet()
     try:
-        ws = ss.worksheet(S.PENDING_ACCOUNTS)
+        ws = _worksheet(ss, S.PENDING_ACCOUNTS)
     except gspread.WorksheetNotFound:
         ws = ss.add_worksheet(
             title=S.PENDING_ACCOUNTS,
@@ -1990,7 +2043,7 @@ def _ensure_tab_with_header(name: str, header: list[str], rows: int = 200):
     """
     ss = _get_spreadsheet()
     try:
-        return ss.worksheet(name)
+        return _worksheet(ss, name)
     except gspread.WorksheetNotFound:
         ws = ss.add_worksheet(title=name, rows=rows, cols=len(header))
         last = _last_col_letter(len(header))
@@ -4285,9 +4338,16 @@ def _row_ledger_type(row: list) -> str:
     return (row[17] if len(row) > 17 else "").strip().lower()
 
 
+def transactions_snapshot() -> list:
+    """Every row of Transactions (header first), one Sheets read: the `rows` that find_transfer_counterparts accepts.
+
+    A caller that asks about several rows with no write in between reads once and passes this to each ask."""
+    return _sheet(S.TRANSACTIONS).get_all_values()
+
+
 def find_transfer_counterparts(
     row_num: int, *, window_minutes: int = TRANSFER_PAIR_WINDOW_MIN,
-    auto_window_minutes: int | None = None,
+    auto_window_minutes: int | None = None, rows: list | None = None,
 ) -> list[int]:
     """Rows that could be the other half of the transfer `row_num` belongs to.
 
@@ -4301,8 +4361,12 @@ def find_transfer_counterparts(
         unflagged incoming rows qualify;
       - asked about an incoming row (it just arrived): only outgoing rows the
         user has ALREADY flagged as a transfer and that are still unlinked.
+
+    `rows` is a transactions_snapshot() the caller already holds (nothing was written since it was read); without
+    it the tab is read here.
     """
-    rows = _sheet(S.TRANSACTIONS).get_all_values()
+    if rows is None:
+        rows = transactions_snapshot()
     if row_num < 2 or row_num > len(rows):
         return []
     me = _pad(rows[row_num - 1])

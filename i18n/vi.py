@@ -320,6 +320,11 @@ STRINGS: dict[str, str] = {
         "Nếu bạn không tiêu nhiều như vậy, token `NOTI_SECRET` có thể đã bị lộ: hãy đổi token ở nơi bạn deploy bot. "
         "Ngày mai chạy `scripts/noti_reprocess.py` để ghi các noti thật."
     ),
+    "noti.alert.selfheal_gave_up": (
+        "⚠️ {count} noti chưa ghi được sau nhiều lần bot tự thử lại (Google Sheets có thể đang quá hạn mức hoặc lỗi). "
+        "Các noti này còn trong tab Noti Inbox với status `error`: khi Sheets ổn lại, chạy `scripts/noti_reprocess.py` "
+        "(hoặc đợi lần lỗi tiếp theo kích hoạt thêm một đợt thử lại)."
+    ),
 
     # ── Own-account transfers, account line, /accounts rename ──
     "xfer.label":           "Chuyển tiền giữa các tài khoản",

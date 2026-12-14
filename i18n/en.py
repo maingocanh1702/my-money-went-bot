@@ -321,6 +321,11 @@ STRINGS: dict[str, str] = {
         "recorded them. If you did not spend that much, the `NOTI_SECRET` token may have leaked: "
         "change it where the bot is deployed. Tomorrow run `scripts/noti_reprocess.py` to record the real ones."
     ),
+    "noti.alert.selfheal_gave_up": (
+        "⚠️ {count} notification(s) could not be recorded after several automatic retries (Google Sheets may be "
+        "over its quota or unavailable). They are kept in the Noti Inbox tab with status `error`: once Sheets works "
+        "again, run `scripts/noti_reprocess.py` (or wait for the next failure to trigger another round)."
+    ),
 
     # ── Own-account transfers, account line, /accounts rename ──
     "xfer.label":           "Transfer between my accounts",
