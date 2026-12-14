@@ -35,7 +35,7 @@ Dòng của một noti mới bắt đầu bằng `captured`, rồi chuyển sang
 | `cancellation` | Noti huỷ giao dịch thẻ: đã chuyển sang luồng huỷ giao dịch, không thêm dòng giao dịch | — | — |
 | `skipped_non_tx` | Không phải giao dịch (khuyến mãi, đăng nhập...) | — | — |
 | `parse_failed` | Trông như giao dịch (có số tiền) nhưng bot không ghi: **không ghi gì**. Thường gặp: sai khuôn Techcombank, hoặc `posted_at` để trống / không có giờ (xem "Giờ của noti") | `pipeline_skipped`: bot đọc được nhưng luồng giao dịch từ chối ghi. `credit_daily_cap`: ngày đó đã ghi 30 khoản chi của thẻ tín dụng, từ noti thứ 31 dòng ở lại chờ (chặn một noti giả làm cashback tính lại quá nhiều) | Bạn nhận cảnh báo. Sửa nguyên nhân (gửi mẫu để sửa parser, thêm `posted_at` vào Shortcut / macro) rồi chạy `noti_reprocess.py`. **Dòng nào còn trong `Noti Inbox` (tối đa `NOTI_INBOX_RETENTION_DAYS` = 30 ngày) đều khôi phục được**: tuổi giao dịch tính từ lúc bot nhận noti (`received_at`), không tính từ lúc chạy lại; `INGESTION_START_AT` vẫn áp dụng. `credit_daily_cap`: chạy lại vào ngày hôm sau |
-| `error` | Lỗi khi xử lý; bot trả `503` để điện thoại gửi lại (gửi lại an toàn, không ghi trùng) | Tên lớp lỗi (ví dụ `APIError`), hoặc `unknown_outcome` | Thường tự hết khi thiết bị gửi lại. Còn `error` thì chạy `noti_reprocess.py`: khôi phục được như dòng `parse_failed` (tuổi giao dịch tính từ lúc nhận noti, không từ lúc chạy lại) |
+| `error` | Lỗi khi xử lý (thường là Google Sheets vượt hạn mức đọc); bot trả `503` để điện thoại gửi lại (gửi lại an toàn, không ghi trùng) | Tên lớp lỗi (ví dụ `APIError`), hoặc `unknown_outcome` | **Bot tự thử lại** sau 2, 7, 22 và 52 phút (xem "Bot tự thử lại noti lỗi"); Shortcut iPhone không tự gửi lại. Còn `error` sau đó (bạn nhận cảnh báo) thì chạy `noti_reprocess.py`: khôi phục được như dòng `parse_failed` (tuổi giao dịch tính từ lúc nhận noti, không từ lúc chạy lại) |
 | `dropped_otp` | Noti nhắc OTP / mã xác thực: nội dung bị bỏ, chỉ giữ giờ, ngân hàng, app | `tx_shaped`: chữ đã bỏ cũng trông như một giao dịch | Thấy `tx_shaped` (bạn cũng nhận cảnh báo): mở app ngân hàng xem có giao dịch thật không. Email vẫn là kênh dự phòng |
 
 **Câu trả lời của endpoint không nói trạng thái thật.** Ở chế độ process, mọi kết quả không lỗi (đã ghi, trùng, bị loại,
@@ -283,6 +283,20 @@ Ba script chạy từ thư mục gốc của repo trên máy bạn, **chạy th�
 hàng và ngày**: không bao giờ in chữ của noti, nội dung chuyển khoản, số tài khoản hay mã tham chiếu.
 `noti_mask_inbox.py` và `noti_reconcile.py` cần `.env` giống bot (cùng Google Sheet). `noti_reprocess.py` **không cần
 `.env`**: nó gọi bot, nên chỉ cần `BOT_URL` và `CRON_SECRET`. Chạy `--help` được cả khi chưa có biến nào.
+
+### Bot tự thử lại noti lỗi
+
+Khi một noti kết thúc `error` (và bot trả `503`), bot **tự xử lý lại** nó trong chính tiến trình của mình, bằng đúng
+cơ chế của `noti_reprocess.py`, chỉ cho các dòng `error` (và `captured` bị ngắt giữa chừng) nhận trong 12 giờ qua:
+
+- Đợt thử gồm tối đa 4 lượt, cách nhau 2, 5, 15, 30 phút, mỗi lượt tối đa 5 dòng; dừng ngay khi không còn dòng lỗi.
+  Một lần khởi động lại bot cũng chạy một lượt sau 90 giây cho các dòng bị cắt dở. Không có lỗi thì **không tốn
+  lượt đọc Google Sheets nào**.
+- Không ghi trùng: giao dịch đã ghi (ví dụ điện thoại tự gửi lại) trả `duplicate` / `same_ref`. Giao dịch giữ giờ của
+  noti nên vẫn ghép cặp được với vế còn lại của một lần chuyển giữa các tài khoản của bạn.
+- Hết đợt mà vẫn còn dòng lỗi: bạn nhận **một cảnh báo mỗi ngày** (chỉ có số lượng) và các dòng vẫn là `error` để
+  chạy `noti_reprocess.py`. Dòng `parse_failed` không được thử lại tự động: chờ sửa parser.
+- Không áp dụng khi `NOTI_MODE=capture`.
 
 ### `noti_reprocess.py` — nhờ bot chạy lại các dòng chưa xong
 

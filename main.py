@@ -69,7 +69,7 @@ from handlers.report      import cmd_report, handle_report_callback
 from handlers.lang        import cmd_lang, handle_lang_callback
 from handlers.zalo_render import render_zalo_logged_summary
 from handlers import zalo_queue as zq
-from handlers import noti_ingest, noti_reprocess
+from handlers import noti_ingest, noti_reprocess, noti_selfheal
 from handlers.noti_inbox_maintenance import run_noti_inbox_maintenance
 from i18n.core import t as _tr
 from i18n.core import LazyMap as _LazyMap
@@ -99,6 +99,7 @@ async def on_startup():
     for note in noti_ingest.startup_warnings():
         print(f"[startup] {note}")
     asyncio.create_task(_set_telegram_commands_safe())
+    noti_selfheal.request_sweep(first_delay=noti_selfheal.STARTUP_DELAY)   # rows a restart cut off: retried once
 
 
 # ─── Webhook endpoint ─────────────────────────────────────────

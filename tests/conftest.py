@@ -197,7 +197,8 @@ def fake_ss(monkeypatch):
 
     ss = FakeSpreadsheet()
     monkeypatch.setattr(sh, "_get_spreadsheet", lambda: ss)
-    monkeypatch.setattr(sh, "_sheet", lambda name: ss.worksheet(name))
+    # sh._sheet is NOT patched: the real one runs, remembered tab handles included, as in production.
+    sh.invalidate_worksheet_handles()
     # Reset module-level caches so tests are isolated
     sh._buckets_cache = {}
     sh._tx_rows_cache.update({"ts": 0.0, "rows": None})
@@ -228,3 +229,14 @@ def fake_ws(fake_ss):
         return fake_ss._sheets[name]
 
     return _get_or_create
+
+
+@pytest.fixture(autouse=True)
+def _no_background_selfheal(monkeypatch):
+    """The bot's own retry of failed notifications (handlers/noti_selfheal.py) sleeps minutes and then runs the
+    pipeline: no test may start one by accident. tests/unit/test_noti_selfheal.py switches it back on."""
+    from handlers import noti_selfheal
+    monkeypatch.setattr(noti_selfheal, "ENABLED", False)
+    noti_selfheal.reset()
+    yield
+    noti_selfheal.reset()

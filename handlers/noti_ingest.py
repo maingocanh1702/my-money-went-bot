@@ -36,7 +36,7 @@ from config import (
     NOTI_SECRET,
     TIMEZONE,
 )
-from handlers import noti_alerts, noti_process
+from handlers import noti_alerts, noti_process, noti_selfheal
 from handlers.noti_inbox_maintenance import enforce_inbox_row_cap
 from handlers.noti_parser import is_transaction_shaped_notification, parse_notification, route_bank
 from handlers.noti_payload import (
@@ -392,6 +392,7 @@ async def _ingest(request: Request, seen: dict) -> tuple[str, JSONResponse]:
     await _record_outcome(row_number, values, result, route_bank(parse_input) or label)
     await enforce_inbox_row_cap(row_number)
     if result.http_status != 200:
+        noti_selfheal.request_sweep()   # the phone may never send it again: the bot retries it by itself later
         return result.status, _reply(result.http_status, error="retryable processing failure")
     # One answer for every outcome: "recorded" against "duplicate" would tell a token holder whether a real debit of
     # that amount arrived in the last minutes. The outcome is in the inbox row (L:M) and in the log line.

@@ -136,3 +136,8 @@ async def alert_inbox_trimmed(count: int, cap: int) -> bool:
 async def alert_credit_cap(cap: int) -> bool:
     """Credit-card expenses past `cap` today were held back, not recorded; at most one alert per Vietnam day."""
     return await _alert_once_a_day("credit_cap", "noti.alert.credit_cap", cap=cap)
+
+
+async def alert_selfheal_gave_up(count: int) -> bool:
+    """`count` notifications are still `error` after the bot's automatic retries; at most one alert per Vietnam day."""
+    return await _alert_once_a_day("selfheal", "noti.alert.selfheal_gave_up", count=count)

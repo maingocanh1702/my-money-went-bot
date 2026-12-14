@@ -138,7 +138,7 @@ def _kind(status: str, note: str) -> str:
 
 
 def select_rows(rows: list, now: datetime, since: datetime | None = None, include_capture: bool = False,
-                include_unmarked: bool = False, after_row: int = 0) -> Selection:
+                include_unmarked: bool = False, after_row: int = 0, kinds: frozenset | None = None) -> Selection:
     """The inbox rows to run again, in the order given. `now` and `since` are aware datetimes. Pure.
 
     parse_failed and error rows, plus captured rows received MORE than 10 minutes ago (exactly 10 minutes is still
@@ -148,6 +148,9 @@ def select_rows(rows: list, now: datetime, since: datetime | None = None, includ
     is left alone; under `since` a row with no readable time cannot be shown to be recent enough either.
     (since, after_row) is the cursor: see _after_cursor. The notes are compared lower-cased and stripped, so a
     hand-edited "Capture_Mode " still counts as capture mode.
+    `kinds`, when given, keeps only rows of those kinds (see _kind); the others are not counted anywhere. The
+    automatic retry (handlers/noti_selfheal.py) asks for `error` and `processing` only: a `parse_failed` row waits for
+    a parser fix, so running it again changes nothing.
     """
     picked, by_kind, skipped = [], Counter(), Counter()
     for row in rows:
@@ -160,6 +163,8 @@ def select_rows(rows: list, now: datetime, since: datetime | None = None, includ
         if status == "captured" and (received is None or now - received <= IN_FLIGHT_GRACE):
             continue
         kind = _kind(status, str(row.get("note") or "").strip().lower())
+        if kinds is not None and kind not in kinds:
+            continue
         if (kind == "capture_mode" and not include_capture) or (kind == "unmarked" and not include_unmarked):
             skipped[kind] += 1
             continue
@@ -257,7 +262,7 @@ def _cursor_after(last: dict) -> tuple[str | None, int]:
 
 async def run_reprocess(since: datetime | None = None, dry_run: bool = True, limit: int = DEFAULT_LIMIT,
                         include_capture: bool = False, include_unmarked: bool = False, after_row: int = 0,
-                        now: datetime | None = None) -> dict:
+                        now: datetime | None = None, kinds: frozenset | None = None) -> dict:
     """One call: counts only. {"refused": "capture_mode"} for a real run while NOTI_MODE is not process, {"busy": True}
     when a run is already going, {"error": "<ExceptionClass>"} when the inbox cannot be read. Never raises on a
     Sheets error.
@@ -280,7 +285,7 @@ async def run_reprocess(since: datetime | None = None, dry_run: bool = True, lim
         try:
             rows = await run_in_threadpool(sh.read_noti_inbox)
             selection = select_rows(rows, now or datetime.now(timezone.utc), since, include_capture,
-                                    include_unmarked, after_row)
+                                    include_unmarked, after_row, kinds)
             ordered = sorted(selection.rows, key=_order_key)
             result = {
                 "dry_run": bool(dry_run), "selected": len(ordered), "processed": 0, "remaining": len(ordered),
