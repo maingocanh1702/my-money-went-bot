@@ -317,7 +317,7 @@ STRINGS: dict[str, str] = {
     "noti.alert.credit_cap": (
         "⚠️ Hôm nay đã có {cap} noti chi tiêu thẻ tín dụng (kể cả noti gửi lặp) được chuyển vào sổ, bot giữ lại các noti thẻ tín dụng "
         "tiếp theo trong tab Noti Inbox (status `parse_failed`, note `credit_daily_cap`) và chưa ghi. "
-        "Nếu bạn không tiêu nhiều như vậy, token `NOTI_SECRET` có thể đã bị lộ: hãy đổi token trên Railway. "
+        "Nếu bạn không tiêu nhiều như vậy, token `NOTI_SECRET` có thể đã bị lộ: hãy đổi token ở nơi bạn deploy bot. "
         "Ngày mai chạy `scripts/noti_reprocess.py` để ghi các noti thật."
     ),
 

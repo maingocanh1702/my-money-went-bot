@@ -12,7 +12,7 @@ last 4, to the "Email Unparsed" tab, the owner gets one alert, and only then is
 it acknowledged. The original stays in Gmail, so nothing is lost: the row says
 which sender and subject need a parser, and it can be re-sent after the fix.
 
-The attempt counter lives in memory (one Railway process). A restart only
+The attempt counter lives in memory (one process). A restart only
 restarts the count; the email is retried a few more times, never forever.
 """
 from __future__ import annotations

@@ -319,7 +319,7 @@ STRINGS: dict[str, str] = {
         "⚠️ {cap} credit-card spending notifications (repeats included) were sent on to the ledger today, so the "
         "bot is holding the next ones in the Noti Inbox tab (status `parse_failed`, note `credit_daily_cap`) and has not "
         "recorded them. If you did not spend that much, the `NOTI_SECRET` token may have leaked: "
-        "change it on Railway. Tomorrow run `scripts/noti_reprocess.py` to record the real ones."
+        "change it where the bot is deployed. Tomorrow run `scripts/noti_reprocess.py` to record the real ones."
     ),
 
     # ── Own-account transfers, account line, /accounts rename ──

@@ -37,11 +37,11 @@ _missing = [k for k, v in _required.items() if not v]
 if _missing and not BOT_TOKEN.startswith("test:"):
     raise SystemExit(
         f"[config] FATAL: Missing required env vars: {', '.join(_missing)}. "
-        f"Set them in .env (see .env.example) or the Railway dashboard."
+        f"Set them in .env (see .env.example) or your host's dashboard (Railway, Dokploy, ...)."
     )
 
-# Google credentials — two ways to provide (Railway: dùng GOOGLE_CREDS_JSON)
-# Option A (cloud/Railway): set GOOGLE_CREDS_JSON = nội dung file credentials.json
+# Google credentials — two ways to provide (cloud host: dùng GOOGLE_CREDS_JSON)
+# Option A (cloud host: Railway, Dokploy, ...): set GOOGLE_CREDS_JSON = nội dung file credentials.json
 # Option B (local): set GOOGLE_CREDS = đường dẫn tới file credentials.json
 GOOGLE_CREDS_JSON = os.environ.get("GOOGLE_CREDS_JSON", "").strip()  # JSON string
 GOOGLE_CREDS_PATH = os.environ.get("GOOGLE_CREDS", "").strip()

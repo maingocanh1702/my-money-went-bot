@@ -129,7 +129,7 @@ def reset_rate_limits() -> None:
 def _over_budget(budget: dict) -> bool:
     """Count one request in every window of `budget` ({key: limit}); True, and nothing counted, when any is full.
 
-    Sliding one-minute windows kept in memory, in one process (railway.toml starts a single uvicorn).
+    Sliding one-minute windows kept in memory, in one process (the deploy starts a single uvicorn).
     A restart empties them, which only ever loosens a limit.
     """
     now = _now()

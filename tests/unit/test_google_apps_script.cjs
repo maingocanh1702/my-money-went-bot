@@ -7,7 +7,7 @@ const vm = require("node:vm");
 
 const scriptPath = path.resolve(__dirname, "../../google_apps_script.js");
 const source = fs.readFileSync(scriptPath, "utf8")
-  .replace("SET_YOUR_RAILWAY_WEBHOOK_EMAIL_URL", "https://bot.example/webhook/email")
+  .replace(/const WEBHOOK_URL = "[^"]*";/, 'const WEBHOOK_URL = "https://bot.example/webhook/email";')
   .replace("SET_EMAIL_SECRET_IN_APPS_SCRIPT", "test-email-secret");
 
 const properties = new Map();
