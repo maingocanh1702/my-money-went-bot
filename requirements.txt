@@ -1,13 +1,13 @@
 fastapi==0.141.1
-starlette==1.6.0
-uvicorn[standard]==0.52.4
+starlette==1.10.0
+uvicorn[standard]==0.56.0
 gspread==6.2.1
-google-auth==2.57.1
+google-auth==2.63.5
 cryptography==50.0.1
 pyasn1==0.6.5
 httpx==0.28.1
 python-dotenv==1.2.3
-pytz==2026.3.post1
+pytz==2026.6
 
 # ── Transitive dependencies (FT-020) ─────────────────────────────────
 # Pinned too: before, every image build resolved these afresh, so two builds
