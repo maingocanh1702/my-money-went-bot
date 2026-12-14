@@ -62,6 +62,7 @@ diff -rq \
   --exclude=knowledge --exclude=credentials.json --exclude=.env \
   --exclude=.DS_Store \
   --exclude=docs --exclude=.github --exclude=scripts --exclude=storage \
+  --exclude=security \
   --exclude='*.md' \
   "$PRIVATE" . 2>/dev/null | sed 's|^|  |' > /tmp/parity.$$ || true
 
