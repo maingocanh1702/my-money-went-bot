@@ -5,6 +5,10 @@ on:
     branches: [main]
   pull_request:
 
+# FT-008: the gate only reads the code; its token gets nothing more.
+permissions:
+  contents: read
+
 jobs:
   test:
     name: Tests
@@ -40,3 +44,8 @@ jobs:
 
       - name: Run tests
         run: pytest tests/ -v --tb=short
+
+      # FT-039: the Apps Script that forwards bank e-mail has its own test and
+      # nothing ran it. It needs only node's built-in modules; the runner has node.
+      - name: Apps Script test (node)
+        run: node tests/unit/test_google_apps_script.cjs

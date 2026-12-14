@@ -97,7 +97,8 @@ async def test_a_misconfigured_boundary_does_not_exclude_everything(fake_world, 
 @pytest.mark.asyncio
 async def test_a_cross_source_duplicate_is_recorded_when_it_is_skipped(fake_world):
     _seed_account()
-    _seed_account(account_id="cake_visa", source="email_cake:cake_cc", acc_type="credit")
+    # Both copies reach one account (FT-015: two accounts are two purchases).
+    sh.add_source_key_to_account("bank_main", "email_cake:cake_cc")
     when = _now_str()
 
     await sepay.handle_sepay_webhook(_payload(sepay_id=7005, when=when))

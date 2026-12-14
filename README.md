@@ -570,7 +570,7 @@ SePay covers bank accounts. Cards — and any bank SePay hasn't signed — reach
 
 1. Generate `EMAIL_SECRET` (`openssl rand -hex 16`) and set it on Railway.
 2. Go to [script.google.com](https://script.google.com) → New project → paste [`google_apps_script.js`](google_apps_script.js).
-3. Replace the two placeholders at the top: `WEBHOOK_URL` = `https://<your-domain>/webhook/email`, `WEBHOOK_SECRET` = your `EMAIL_SECRET`.
+3. Replace the placeholder at the top: `WEBHOOK_URL` = `https://<your-domain>/webhook/email`. The secret is not written in the file: open **Project Settings → Script properties** and add `WEBHOOK_SECRET` = your `EMAIL_SECRET`.
 4. Run `checkBankEmails` once to grant Gmail access, then run `bootstrapProcessed` once so the bot does not replay your whole inbox.
 5. **Triggers → Add trigger** → `checkBankEmails` → time-driven → every minute.
 6. Make one small purchase with the card. The bot pings; onboard the source as **🧾 Credit** (it asks for limit, statement day and due day).

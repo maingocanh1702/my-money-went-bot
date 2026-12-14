@@ -227,6 +227,19 @@ def test_currency_must_match(fake_ss):
 
 # ─── End to end, through the webhook the real mail takes ─────────
 
+# FT-007: an email dated after its receipt is refused, and a notice dated after it was
+# recorded is never an orphan. The stamps below are fixed clock times, so they are taken
+# from yesterday: on today's date they lay ahead of the clock for part of the day.
+def _yesterday():
+    return datetime.now(TZ) - timedelta(days=1)
+
+
+def _notice_base():
+    """A purchase time whose notices (+1 h, and +window +1 h) are all in the past and
+    inside the priming horizon (ORPHAN_CANCEL_WINDOW + 1 day)."""
+    return (datetime.now(TZ) - sh.ORPHAN_CANCEL_WINDOW - timedelta(hours=2)).replace(second=0, microsecond=0)
+
+
 @pytest.fixture
 def world(monkeypatch, fake_ss):
     _tx_tab(fake_ss)
@@ -292,7 +305,7 @@ async def test_purchase_then_cancellation_nets_to_zero(world):
     expense, so a ride that cost nothing left 36.000đ of debt on the books."""
     import handlers.sepay as sepay
 
-    now = datetime.now(TZ)
+    now = _yesterday()
     purchase = _body(now.replace(hour=18, minute=23).strftime("%H:%M %d/%m/%Y"), "Thành công")
     cancel = _body(now.replace(hour=19, minute=4).strftime("%H:%M %d/%m/%Y"), "Thất bại")
 
@@ -310,7 +323,7 @@ async def test_purchase_then_cancellation_nets_to_zero(world):
 async def test_the_cancellation_is_recorded_and_the_owner_is_told(world):
     import handlers.sepay as sepay
 
-    now = datetime.now(TZ)
+    now = _yesterday()
     await sepay.handle_trusted_email_transaction(_payload(
         SUBJECT_OK, _body(now.replace(hour=18, minute=23).strftime("%H:%M %d/%m/%Y"), "Thành công")))
     await sepay.handle_trusted_email_transaction(_payload(
@@ -329,7 +342,7 @@ async def test_a_redelivered_cancellation_changes_nothing(world):
     not walk back and cancel an earlier ride of the same price."""
     import handlers.sepay as sepay
 
-    now = datetime.now(TZ)
+    now = _yesterday()
     earlier = _body(now.replace(hour=9, minute=0).strftime("%H:%M %d/%m/%Y"), "Thành công")
     purchase = _body(now.replace(hour=18, minute=23).strftime("%H:%M %d/%m/%Y"), "Thành công")
     cancel = _body(now.replace(hour=19, minute=4).strftime("%H:%M %d/%m/%Y"), "Thất bại")
@@ -354,7 +367,7 @@ async def test_a_declined_payment_writes_no_row_and_cancels_nothing(world):
     no purchase behind it and nothing moved."""
     import handlers.sepay as sepay
 
-    now = datetime.now(TZ)
+    now = _yesterday()
     await sepay.handle_trusted_email_transaction(_payload(
         SUBJECT_CANCELLED,
         _body(now.replace(hour=19, minute=4).strftime("%H:%M %d/%m/%Y"), "Thất bại")))
@@ -378,7 +391,7 @@ def _reasons():
 
 
 def _stamp(hour, minute):
-    return datetime.now(TZ).replace(hour=hour, minute=minute).strftime("%H:%M %d/%m/%Y")
+    return _yesterday().replace(hour=hour, minute=minute).strftime("%H:%M %d/%m/%Y")
 
 
 @pytest.mark.asyncio
@@ -442,7 +455,7 @@ async def test_a_different_amount_is_not_cancelled(world):
 
 def test_a_notice_further_ahead_than_the_window_is_not_a_reversal(fake_ss):
     sh._ensure_excluded_events_tab()
-    t0 = datetime.now(TZ).replace(hour=10, minute=0, second=0, microsecond=0)
+    t0 = _notice_base()
     sh.record_excluded_event(
         ref_code="N1", source="email", reason="cancellation_no_match",
         occurred_at=(t0 + sh.ORPHAN_CANCEL_WINDOW + timedelta(hours=1)).strftime("%Y-%m-%d %H:%M:%S"),
@@ -463,7 +476,7 @@ def test_once_primed_a_lookup_costs_no_sheet_read(fake_ss, monkeypatch):
     every new expense would spend it. The tab is read once, then the index is
     kept current by this process's own writes."""
     sh._ensure_excluded_events_tab()
-    t0 = datetime.now(TZ).replace(hour=10, minute=0, second=0, microsecond=0)
+    t0 = _notice_base()
     assert sh.find_orphan_cancellation(
         amount=18_000, currency="VND", description=MERCHANT, tx_dt=t0) is None
 
@@ -490,7 +503,7 @@ def test_once_primed_a_lookup_costs_no_sheet_read(fake_ss, monkeypatch):
 def test_a_notice_filed_before_a_restart_is_still_found(fake_ss):
     """Priming reads the tab, so a notice written by an earlier process counts."""
     sh._ensure_excluded_events_tab()
-    t0 = datetime.now(TZ).replace(hour=10, minute=0, second=0, microsecond=0)
+    t0 = _notice_base()
     sh.record_excluded_event(
         ref_code="N9", source="email", reason="cancellation_no_match",
         occurred_at=(t0 + timedelta(hours=1)).strftime("%Y-%m-%d %H:%M:%S"),

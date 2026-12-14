@@ -33,16 +33,20 @@ def parse_amount_str(s: str) -> float:
     return abs(float(resolved))
 
 
+# Tried in this order; the first label found wins.
+_REF_LABELS = ("Mã GD", "Reference", "Transaction ID", "Số tham chiếu")
+
+
 def find_ref_code(body: str) -> str | None:
-    """Tìm mã tham chiếu / transaction ID trong body."""
-    patterns = [
-        r'Mã GD[:\s]+([A-Z0-9]{8,20})',
-        r'Reference[:\s]+([A-Z0-9]{8,20})',
-        r'Transaction ID[:\s]+([A-Z0-9]{8,20})',
-        r'Số tham chiếu[:\s]+([A-Z0-9]{8,20})',
-    ]
-    for pattern in patterns:
-        m = re.search(pattern, body, re.IGNORECASE)
+    """Tìm mã tham chiếu / transaction ID trong body.
+
+    Only a line that starts with one of the bank's labels counts (FT-029). Searched anywhere, the payer's
+    memo ("Nội dung: ... Reference FT…") outranked the bank's own reference, and an email row keyed by it
+    could shadow a later SePay delivery of that reference. The value may sit on the next line, as before.
+    [^\S\n] (whitespace but the line break) lets a line led by a no-break space count.
+    """
+    for label in _REF_LABELS:
+        m = re.search(rf'^[^\S\n]*+{label}[:\s]++([A-Z0-9]{{8,20}})', body, re.IGNORECASE | re.MULTILINE)
         if m:
             return m.group(1).strip()
     return None

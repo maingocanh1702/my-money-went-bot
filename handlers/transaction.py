@@ -144,39 +144,82 @@ def _apply_ledger_for_row(row_num: int):
     sh.mark_ledger_applied(row_num)
 
 
+def _category_locked_text(row: list) -> str | None:
+    """Why this row's category must not be (re)picked, or None.
+
+    Shared by /recat and the pickers (FT-012): a picker message stays live
+    forever, so an old button can land on a row that has since become a
+    transfer leg or been cancelled.
+    """
+    # Transfers & cc payments have their own 2-leg ledger — filing one as a
+    # bucket expense would corrupt account balances and budget totals.
+    if (row[17] if len(row) > 17 else "").strip().lower() in ("transfer", "cc_payment"):
+        return _tr("transaction.handle_recategorize.2")
+    # A cancelled row is out of the books; re-filing it changes nothing real.
+    if sh.is_cancelled(row):
+        return _tr("transaction.handle_recategorize.3")
+    return None
+
+
+def _own_flow(row_num: int) -> dict | None:
+    """The open flow's state when it is this row's, else None.
+
+    A tap can land while another flow is open (an old picker, FT-012): that
+    flow's amount, date and parent belong to something else, so they must not
+    be applied to this row, and the tap must not end that flow either.
+    """
+    state = sh.get_state(CHAT_ID) or {}
+    state_row = state.get("row_num")
+    if state_row is None or int(state_row) != int(row_num):
+        return None
+    return state
+
+
+def _pending_count() -> int:
+    """How many transactions are still queued, read after the caller's awaits.
+
+    The queue survives clear_state and webhooks may have added to it during
+    those awaits, so writing back a copy taken earlier dropped them (FT-017).
+    """
+    return len((sh.get_state(CHAT_ID) or {}).get("pending_tx_queue") or [])
+
+
 async def handle_parent_selected(parts: list[str], message_id: int):
     # callback_data: p_{rowNum}_{bucketId}
     row_num   = int(parts[1])
     bucket_id = "_".join(parts[2:])
 
-    # Skip categorization (used for income transactions)
-    if bucket_id == "skip":
-        sh.finalize_transaction(row_num, "", "")
-        state = sh.get_state(CHAT_ID) or {}
-        amount = state.get("amount") or 0
-        currency = state.get("currency") or "VND"
-        pending = state.get("pending_tx_queue") or []
-        sh.clear_state(CHAT_ID)
-        await tg.edit_message(message_id, _tr("transaction.handle_parent_selected.1", v=sh.fmt_amount(amount, currency)))
-
-        # Preserve + surface the queued transactions
-        if pending:
-            preserved = sh.get_state(CHAT_ID) or {}
-            sh.set_state(CHAT_ID, {**preserved, "pending_tx_queue": pending})
-            await tg.send_text(
-                _tr("transaction.handle_parent_selected.2", v=len(pending))
-            )
-        return
-
     # User tapped "🔁 Chuyển tiền giữa các tài khoản" — outgoing leg of a move
-    # between their own accounts: not spending, not income.
+    # between their own accounts: not spending, not income. own_transfer
+    # checks the row itself.
     if bucket_id == "xfer":
         await handle_transfer_selected(row_num, message_id)
         return
 
+    # FT-012: the buttons never expire — check what the row is now.
+    row = sh.get_transaction_row(row_num)
+    locked = _category_locked_text(row) if row else _tr(
+        "transaction.handle_recategorize.1", row_num=row_num)
+    if locked:
+        await tg.edit_message(message_id, locked, inline_keyboard=[])
+        return
+
+    # Skip categorization (used for income transactions)
+    if bucket_id == "skip":
+        sh.finalize_transaction(row_num, "", "")
+        amount = sh._parse_amount(row[7]) if len(row) > 7 else 0
+        currency = sh.row_currency(row)
+        if _own_flow(row_num) is not None:
+            sh.clear_state(CHAT_ID)        # the pending queue survives (FT-017)
+        await tg.edit_message(message_id, _tr("transaction.handle_parent_selected.1", v=sh.fmt_amount(amount, currency)))
+        pending = _pending_count()
+        if pending:
+            await tg.send_text(_tr("transaction.handle_parent_selected.2", v=pending))
+        return
+
     # User tapped "➕ New category" — prompt for name, defer finalize until name is provided
     if bucket_id == "new":
-        prev_state = sh.get_state(CHAT_ID) or {}
+        prev_state = _own_flow(row_num) or {}
         sh.set_state(CHAT_ID, {
             **prev_state,                       # preserve tx_date, tx_direction, amount, description
             "step": "await_inline_new_cat_name",
@@ -193,7 +236,6 @@ async def handle_parent_selected(parts: list[str], message_id: int):
         await _finalize(row_num, bucket_id, "", message_id)
         return
 
-    prev_state = sh.get_state(CHAT_ID) or {}
     buttons    = tg.build_sub_buttons(subs, f"s_{row_num}")
     buttons.append([{"text": _tr("transaction.handle_parent_selected.4"), "callback_data": f"s_{row_num}_other"}])
 
@@ -202,6 +244,8 @@ async def handle_parent_selected(parts: list[str], message_id: int):
         _tr("transaction.handle_parent_selected.5", v=sh.bucket_label(bucket_id)), buttons)
     sub_msg_id = resp.get("result", {}).get("message_id")
 
+    # Read after the await: a webhook may have queued a transaction meanwhile.
+    prev_state = _own_flow(row_num) or {}
     sh.set_state(CHAT_ID, {
         **prev_state,
         "step":            "await_sub",
@@ -230,16 +274,15 @@ async def handle_transfer_selected(row_num: int, message_id: int):
         await tg.edit_message(message_id, ot.invalid_text(outcome))
         return
 
-    state = sh.get_state(CHAT_ID) or {}
-    pending = state.get("pending_tx_queue") or []
-    sh.clear_state(CHAT_ID)
+    if _own_flow(row_num) is not None:
+        sh.clear_state(CHAT_ID)            # the pending queue survives (FT-017)
     await tg.edit_message(
         message_id, ot.outcome_text(outcome),
         inline_keyboard=[[{"text": t("xfer.btn_undo"), "callback_data": f"xu_{row_num}"}]],
     )
+    pending = _pending_count()
     if pending:
-        sh.set_state(CHAT_ID, {**(sh.get_state(CHAT_ID) or {}), "pending_tx_queue": pending})
-        await tg.send_text(t("xfer.pending_left", count=len(pending)))
+        await tg.send_text(t("xfer.pending_left", count=pending))
 
 
 async def handle_transfer_undo(parts: list[str], message_id: int):
@@ -266,11 +309,19 @@ async def handle_sub_selected(parts: list[str], message_id: int):
     # callback_data: s_{rowNum}_{subKey}
     row_num = int(parts[1])
     sub_key = "_".join(parts[2:])
-    state   = sh.get_state(CHAT_ID)
-    parent  = (state or {}).get("parent_category") or sh.get_parent_from_sheet(row_num)
+    # FT-012: the parent comes from the row (the parent pick wrote col K), not
+    # from the state, which may belong to another row's flow by now. An empty
+    # col K means the pick was undone (/recat, transfer): the picker is stale.
+    row     = sh.get_transaction_row(row_num)
+    parent  = (row[10] if len(row) > 10 else "").strip()
+    locked  = _category_locked_text(row) or (None if parent else t("invalid_state"))
+    if locked:
+        await tg.edit_message(message_id, locked, inline_keyboard=[])
+        return
 
     if sub_key == "other":
-        sh.set_state(CHAT_ID, {**(state or {}), "step": "await_freetext", "row_num": row_num, "message_id": message_id})
+        sh.set_state(CHAT_ID, {**(_own_flow(row_num) or {}), "step": "await_freetext", "row_num": row_num,
+                               "message_id": message_id, "parent_category": parent})
         await tg.send_text(_tr("transaction.handle_sub_selected.1"))
         return
 
@@ -302,7 +353,7 @@ async def handle_inline_new_cat_name(text: str, state: dict):
     nid = re.sub(r"[\u0300-\u036f]", "", nid)   # strip diacritics — escape form, consistent with manage.py + allocation.py
     nid = re.sub(r"[^\w\s]", "", nid)            # strip emoji/symbols
     nid = re.sub(r"\s+", "_", nid.strip())
-    nid = re.sub(r"[^a-z0-9_]", "", nid) or "custom"
+    nid = re.sub(r"[^a-z0-9_]", "", nid)[:sh.BUCKET_ID_MAX] or "custom"   # FT-028: fits callback_data
 
     # Reserved sentinels — would collide with callback "p_{row}_new" / "p_{row}_skip"
     if nid in ("new", "skip", "xfer"):
@@ -338,17 +389,11 @@ async def handle_recategorize(parts: list[str], message_id: int):
     description = row[5] if len(row) > 5 else ""
     currency = sh.row_currency(row)
 
-    # Transfers & cc payments have their own 2-leg ledger — recategorizing
-    # one as a bucket expense would corrupt account balances.
-    ledger_type = (row[17] if len(row) > 17 else "").strip().lower()
-    if ledger_type in ("transfer", "cc_payment"):
-        await tg.send_text(_tr("transaction.handle_recategorize.2"))
-        return
-
-    # A cancelled row is out of the books; recategorizing it would clear
-    # Confirmed and walk the user through a flow that changes nothing.
-    if sh.is_cancelled(row):
-        await tg.send_text(_tr("transaction.handle_recategorize.3"))
+    # Transfers / cc payments (own 2-leg ledger) and cancelled rows keep their
+    # category; recategorizing would clear Confirmed for nothing.
+    locked = _category_locked_text(row)
+    if locked:
+        await tg.send_text(locked)
         return
 
     # Capture old category BEFORE reset
@@ -416,20 +461,18 @@ async def _finalize(
         # BOT_STATE untouched — it may hold the user's in-progress flow
         # (typing a keyword, budget amount, ...) and the pending_tx_queue.
         state = tx_info
-        pending = []
     else:
-        state = sh.get_state(CHAT_ID) or {}
-        pending = state.get("pending_tx_queue") or []
         # The amount, date and currency below come from the state. If it
-        # belongs to a different row — a webhook that landed between the
-        # picker and the tap — every one of them is wrong, and the sheet is
-        # the only source that isn't. Keep the queue either way.
-        state_row = state.get("row_num")
-        if state_row is not None and int(state_row) != int(row_num):
-            print(f"[transaction] state row={state_row} != finalizing row={row_num}; "
+        # belongs to another flow — an old button was tapped (FT-012) — every
+        # one of them is wrong and the sheet is the only source that isn't;
+        # that flow stays open. Clearing our own keeps the queue (FT-017).
+        state = _own_flow(row_num)
+        if state is None:
+            print(f"[transaction] no flow state for row={row_num}; "
                   "reading the transaction from the sheet")
-            state = {"pending_tx_queue": pending}
-        sh.clear_state(CHAT_ID)
+            state = {}
+        else:
+            sh.clear_state(CHAT_ID)
 
     # Cashback recompute only when this finalize follows a recat (flag set in
     # handle_recategorize). A brand-new tx was already computed at the webhook,
@@ -593,12 +636,12 @@ async def _finalize(
                     ]],
                 )
 
-    # ── Drain pending queue: remind about transactions queued mid-flow ──
+    # ── Remind about transactions queued mid-flow ──
+    # The queue survived clear_state; nothing to write back (FT-017, ML-9).
+    pending = _pending_count() if tx_info is None else 0
     if pending:
-        preserved = sh.get_state(CHAT_ID) or {}
-        sh.set_state(CHAT_ID, {**preserved, "pending_tx_queue": pending})
         await tg.send_text(
-            _tr("transaction.finalize.25", v=len(pending))
+            _tr("transaction.finalize.25", v=pending)
         )
 
 

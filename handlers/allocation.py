@@ -361,7 +361,16 @@ async def handle_new_bucket_name(text: str, state: dict):
     nid = unicodedata.normalize("NFD", text.lower())
     nid = re.sub(r"[\u0300-\u036f]", "", nid)
     nid = re.sub(r"\s+", "_", nid)
-    nid = re.sub(r"[^a-z0-9_]", "", nid)
+    nid = re.sub(r"[^a-z0-9_]", "", nid)[:sh.BUCKET_ID_MAX]   # FT-028: fits callback_data
+    # Ids are shortened, so two names can share one, and saving would then
+    # silently merge them (or overwrite an existing bucket). Refuse it as
+    # /manage does: against this month's buckets and the ones added earlier
+    # in this wizard, which are not saved yet.
+    taken = {b["id"] for b in sh.get_active_buckets(state["month_key"], force_refresh=True)}
+    taken |= {b.get("id") for b in state.get("allocations") or []}
+    if nid in taken:
+        await tg.send_text(t("al.add_duplicate_id", name=text, id=nid))
+        return
     sh.set_state(CHAT_ID, {**state, "step": "await_new_bucket_amount", "new_bucket_name": text, "new_bucket_id": nid})
     await tg.send_text(f"💰 *{text}* — budget {state['month_key']}?\n_(VD: 2500000)_")
 

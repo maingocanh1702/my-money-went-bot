@@ -47,7 +47,7 @@ Trang này là bản tiếng Việt của flow setup khuyến nghị. Nếu bạ
 | `GOOGLE_CREDS_JSON` | Nội dung file `credentials.json` | Railway variable `GOOGLE_CREDS_JSON` |
 | `SEPAY_SECRET` | Một chuỗi ngẫu nhiên dài | Railway variable `SEPAY_SECRET` và SePay API Key |
 | `TELEGRAM_WEBHOOK_SECRET` | Một chuỗi ngẫu nhiên dài khác | Railway variable `TELEGRAM_WEBHOOK_SECRET` và Telegram `setWebhook` |
-| `EMAIL_SECRET` | Một chuỗi ngẫu nhiên dài khác | Railway variable `EMAIL_SECRET` và `WEBHOOK_SECRET` trong `google_apps_script.js` |
+| `EMAIL_SECRET` | Một chuỗi ngẫu nhiên dài khác | Railway variable `EMAIL_SECRET` và script property `WEBHOOK_SECRET` của Apps Script (Project Settings → Script properties) |
 | `CRON_SECRET` | Một chuỗi ngẫu nhiên dài khác | Railway variable `CRON_SECRET` |
 | `NOTI_SECRET` (không bắt buộc) | Một chuỗi ngẫu nhiên khác, tối thiểu 32 ký tự (`openssl rand -hex 32`) | Railway variable `NOTI_SECRET` và header `Authorization` trong Shortcut iOS |
 

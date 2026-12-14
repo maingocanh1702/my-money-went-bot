@@ -14,7 +14,6 @@ import pytz
 
 import handlers.sepay as sepay
 import sheets as sh
-import telegram_api
 from handlers import noti_alerts, noti_ingest, noti_process
 from i18n.core import t
 from tests.conftest import FakeSpreadsheet, FakeWorksheet
@@ -88,7 +87,7 @@ def day(monkeypatch):
 def unthrottled(bot, monkeypatch):
     """The minute ceilings out of the way: these tests are about the day ceilings."""
     for name in ("PROCESS_LIMIT_PER_MIN", "PROCESS_TOKEN_LIMIT_PER_MIN", "NOTI_RATE_LIMIT_PER_MIN",
-                 "AUTHENTICATED_LIMIT_PER_MIN"):
+                 "AUTHENTICATED_LIMIT_PER_MIN", "INCOMING_LIMIT_PER_MIN", "DEFERRED_ROWS_PER_MIN"):
         monkeypatch.setattr(noti_ingest, name, 10_000)
     return bot
 
@@ -175,35 +174,38 @@ async def test_an_account_lookup_that_fails_falls_through_to_the_pipeline(unthro
 
 # ─── The pipeline day ceiling (noti_ingest) ─────────────────────────────────
 
-async def test_the_101st_pipeline_notification_of_a_day_is_refused_and_promos_do_not_spend_it(unthrottled, day):
+async def test_the_101st_pipeline_notification_of_a_day_is_deferred_and_promos_do_not_spend_it(unthrottled, day):
     for _ in range(5):
         assert (await post(push(1, **PROMO))).json() == ACCEPTED
     ceiling = noti_ingest.PROCESS_LIMIT_PER_DAY
     for _ in range(ceiling):
         assert (await post(push(1, **UNREADABLE))).json() == ACCEPTED
 
-    refused = await post(push(1, **UNREADABLE))
+    deferred = await post(push(1, **UNREADABLE))
 
-    assert refused.status_code == 429 and refused.headers["retry-after"] == "3600"
-    assert len(inbox()) == 5 + ceiling                                    # nothing of it was stored
+    assert deferred.status_code == 200 and deferred.json() == ACCEPTED   # FT-005: stored, the bot runs it later
+    assert len(inbox()) == 5 + ceiling + 1 and statuses()[-1] == ("captured", "deferred:day_in")
     assert (await post(push(1, **PROMO))).json() == ACCEPTED              # no amount: not this ceiling's business
     day[0] += timedelta(days=1)
     assert (await post(push(1, **UNREADABLE))).json() == ACCEPTED
+    assert statuses()[-1] == ("parse_failed", "")                         # a new day: run at once again
 
 
 async def test_the_day_ceiling_is_spent_only_together_with_the_minute_ones(bot, day, limiter_clock, monkeypatch):
     monkeypatch.setattr(noti_ingest, "PROCESS_LIMIT_PER_DAY", 2)
     monkeypatch.setattr(noti_ingest, "PROCESS_LIMIT_PER_MIN", 1)
     assert (await post(push(1, **UNREADABLE))).json() == ACCEPTED          # day 1 of 2
-    turned_away = await post(push(1, **UNREADABLE))                        # the minute ceiling
-    assert turned_away.status_code == 429 and turned_away.headers["retry-after"] == "60"
+    assert (await post(push(1, **UNREADABLE))).json() == ACCEPTED          # the minute ceiling: deferred
+    assert statuses()[-1] == ("captured", "deferred:pipeline")
     limiter_clock[0] += 61
-    assert (await post(push(1, **UNREADABLE))).json() == ACCEPTED          # day 2 of 2: the refusal spent no day
+    assert (await post(push(1, **UNREADABLE))).json() == ACCEPTED          # day 2 of 2: the deferral spent no day
+    assert statuses()[-1] == ("parse_failed", "")
     limiter_clock[0] += 61
-    day_over = await post(push(1, **UNREADABLE))
-    assert day_over.status_code == 429 and day_over.headers["retry-after"] == "3600"
+    assert (await post(push(1, **UNREADABLE))).json() == ACCEPTED          # over the day: deferred
+    assert statuses()[-1] == ("captured", "deferred:day_in")
     monkeypatch.setattr(noti_ingest, "PROCESS_LIMIT_PER_DAY", 3)
     assert (await post(push(1, **UNREADABLE))).json() == ACCEPTED          # and it spent no minute either
+    assert statuses()[-1] == ("parse_failed", "")
 
 
 # ─── What each kind of notification costs, measured ─────────────────────────
@@ -357,17 +359,20 @@ async def test_before_the_ingestion_start_is_still_excluded_when_reprocessed(bot
 # ─── Failure paths ──────────────────────────────────────────────────────────
 
 async def test_a_failure_after_the_row_is_written_is_a_503_and_the_retry_a_same_ref_duplicate(bot, monkeypatch):
+    """A Sheets failure in the picker step of an expense. (A Telegram failure on a notice no longer fails the
+    request at all, FT-014; the retry now also puts the picker out, see tests/unit/test_sec_r1_pipeline.py.)"""
     seed_tcb("1111")
     calls = []
+    real_frequent = sh.get_frequent_categories
 
-    async def telegram_down_once(text, chat_id=None):
-        calls.append(text)
+    def sheets_down_once(k=3):
+        calls.append(k)
         if len(calls) == 1:
-            raise ConnectionError("Telegram unreachable")
-        return await bot.send_text(text, chat_id)
+            raise ConnectionError("Sheets unreachable")
+        return real_frequent(k)
 
-    monkeypatch.setattr(telegram_api, "send_text", telegram_down_once)
-    payload = live(1)
+    monkeypatch.setattr(sh, "get_frequent_categories", sheets_down_once)
+    payload = live(3)
 
     failed = await post(payload)
 

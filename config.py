@@ -85,12 +85,49 @@ SEPAY_SECRET = os.environ.get("SEPAY_SECRET", "")
 TELEGRAM_WEBHOOK_SECRET = os.environ.get("TELEGRAM_WEBHOOK_SECRET", "")
 
 # Required in production: cron trigger secret. The /trigger/* endpoints
-# require ?secret=<value> (xem crontab.txt).
+# require "Authorization: Bearer <value>" (xem crontab.txt); never the URL.
 CRON_SECRET = os.environ.get("CRON_SECRET", "")
 
 # Email webhook secret — Google Apps Script gửi kèm để xác thực
 # Tự đặt 1 chuỗi random, điền vào cả đây và trong Google Apps Script
 EMAIL_SECRET = os.environ.get("EMAIL_SECRET", "")
+
+# FT-006: the only senders whose "Forwarded message" block is believed, each for
+# one bank: comma separated "address:bank", bank = the parser (tcb, cake or
+# hangseng), e.g. forwarder@gmail.com:hangseng. A forwarded mail is parsed only
+# by its forwarder's bank; any other forwarded bank mail is parked in "Email
+# Unparsed" with an alert. An entry without ":bank" is ignored, with a warning
+# at startup. Empty (the default) = no forwarded routing. A forwarded
+# cancellation is never applied, whoever forwards it.
+def _parse_email_forwarders(raw: str) -> dict[str, str]:
+    forwarders = {}
+    for entry in raw.split(","):
+        if not entry.strip():
+            continue
+        address, _, bank = (part.strip() for part in entry.lower().partition(":"))
+        if not (address and bank):
+            # Not the entry itself: it holds someone's address, and this goes to the logs.
+            print("[config] an EMAIL_FORWARDERS entry has no ':bank' (address:bank) — ignored")
+            continue
+        if bank not in ("tcb", "cake", "hangseng"):
+            print(f"[config] EMAIL_FORWARDERS bank {bank!r} is not tcb, cake or hangseng — entry ignored")
+            continue
+        if address in forwarders:
+            print("[config] an EMAIL_FORWARDERS address appears twice — the last entry wins")
+        forwarders[address] = bank
+    return forwarders
+
+
+EMAIL_FORWARDERS = _parse_email_forwarders(os.environ.get("EMAIL_FORWARDERS", ""))
+# FT-006: Gmail's Authentication-Results for each mail (sent by the Apps Script).
+# log (default) = the verdict is logged and the mail accepted. enforce = a mail
+# without dmarc=pass, or an aligned dkim=pass, for its From domain is
+# acknowledged and only written to Excluded Events (email_auth_failed). Any
+# other value enforces, with a warning at startup.
+EMAIL_AUTH_MODE = os.environ.get("EMAIL_AUTH_MODE", "log").strip().lower() or "log"
+if EMAIL_AUTH_MODE not in ("log", "enforce"):
+    print(f"[config] EMAIL_AUTH_MODE={EMAIL_AUTH_MODE!r} is neither log nor enforce — enforcing")
+    EMAIL_AUTH_MODE = "enforce"
 
 # Phone-notification ingest (POST /webhook/notification): bank-app push
 # notifications forwarded by an Android app or an iOS Shortcut, authenticated
@@ -136,13 +173,14 @@ MERCHANT_NOISE_WORDS = {
 # unset to keep the older age windows below as the bootstrap guard.
 INGESTION_START_AT = os.environ.get("INGESTION_START_AT", "").strip()
 
-# Transitional: before SePay's own transaction id became the identity, a
-# transaction was keyed by its bank reference (or, failing that, a content
+# Transitional, and over: before SePay's own transaction id became the identity,
+# a transaction was keyed by its bank reference (or, failing that, a content
 # hash). A SePay retry that spans the upgrade arrives with the new identity for
-# a row that was written under the old one, so both keys are checked until an
-# operator turns this off — no earlier than the provider's retry window after
-# deploying the upgrade.
-SEPAY_LEGACY_REF_LOOKUP = _env_bool("SEPAY_LEGACY_REF_LOOKUP", True)
+# a row that was written under the old one, so both keys were checked. That
+# retry window passed long ago, and the lookup has no time bound: a delivery
+# whose bank reference equals ANY row's reference ever written was dropped
+# (FT-029). Off by default; SEPAY_LEGACY_REF_LOOKUP=true turns it back on.
+SEPAY_LEGACY_REF_LOOKUP = _env_bool("SEPAY_LEGACY_REF_LOOKUP", False)
 
 # Stale-transaction guard windows (minutes) — the bootstrap guard used only
 # while INGESTION_START_AT is unset. Webhook tx older than this are skipped:
@@ -170,6 +208,11 @@ ZALO_TEXT_LIMIT = _env_int("ZALO_TEXT_LIMIT", 2000, min_value=100)
 # the numbered text flow until a separate, channel-safe callback core exists.
 ZALO_INLINE_KEYBOARD = False
 
+# Telegram protect_content on every bot message (FT-011): a leaked BOT_TOKEN can
+# then not forward the owner's history out, but official clients also hide
+# Forward/Save/Copy for the owner. Off unless the owner opts in.
+TELEGRAM_PROTECT_CONTENT = _env_bool("TELEGRAM_PROTECT_CONTENT")
+
 # Production has public financial webhooks, so every authentication secret is
 # mandatory. Test mode uses the dummy token supplied by tests/conftest.py.
 if not BOT_TOKEN.startswith("test:"):
@@ -189,6 +232,16 @@ if not BOT_TOKEN.startswith("test:"):
         _missing.append("GOOGLE_CREDS_JSON or GOOGLE_CREDS")
     if _missing:
         raise RuntimeError("Missing required production environment variables: " + ", ".join(_missing))
+    # FT-037: only presence was checked, so a 1-character secret booted. A
+    # warning, not a refusal: the live values' lengths are unknown and a refusal
+    # would stop the deploy. Names only, never a value.
+    _short = [name for name, value in _required.items()
+              if name.endswith(("_SECRET", "_SECRET_TOKEN")) and len(value) < 24]
+    if _short:
+        print("[config] WARNING: shorter than 24 characters: " + ", ".join(_short)
+              + ". Replace them with long random values (e.g. `openssl rand -hex 32`).")
+    if "ZALO_ALLOW_UNVERIFIED_WEBHOOK" in os.environ:
+        print("[config] WARNING: ZALO_ALLOW_UNVERIFIED_WEBHOOK is ignored in production; remove it.")
     _validate_google_credentials()
 
 # Sheet tab names

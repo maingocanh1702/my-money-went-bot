@@ -2,6 +2,23 @@
 
 All notable changes to MyMoneyWent will be documented in this file.
 
+## Security round 1: e-mail ingest, state and operations hardening
+
+Brought over from the production bot after an internal audit. **Action needed for the Apps Script:** the webhook
+secret is no longer a literal in `google_apps_script.js`. Paste the new file, then add the script property
+`WEBHOOK_SECRET` (Project Settings → Script properties) equal to your `EMAIL_SECRET`.
+
+- **E-mail:** a mail is judged by its own From address (exact match; display names and lookalike domains no longer
+  count), a forwarded bank mail is accepted only from a configured `EMAIL_FORWARDERS` address and never cancels a
+  purchase, and Gmail's `Authentication-Results` is checked (`EMAIL_AUTH_MODE=log|enforce`; start with `log`).
+  Identical purchases in one minute are now two rows (Gmail message id in the identity). Card fields are read from the
+  bank's own label lines, never from a payer's memo.
+- **Limits and logs:** event dates ahead of their receipt are refused, amounts above the push ceiling are parked, and
+  subjects, senders and account numbers are no longer written to logs. Regexes that could run quadratically on hostile
+  input are linear.
+- **Operations:** a failed scheduled trigger opens (or comments on) a GitHub issue, CI runs with a read-only token and
+  also runs the Apps Script test, and a daily `selfcheck` trigger confirms Telegram still delivers.
+
 ## OCB credit-card pushes are read, and the OCB outgoing push too
 
 The OCB push for a **credit card** ("Thẻ tín dụng: 52-8637 Số tiền: -1 SGD Hạn mức khả dụng: ... Nội dung: Thực hiện

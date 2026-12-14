@@ -1,12 +1,13 @@
 """
 handlers/noti_alerts.py — owner alerts from the notification ingest, on Telegram and on Zalo when it is enabled.
 
-Four alerts: a transaction-shaped notification the parser could not read (parse_failed), an OTP-looking
+Alerts: a transaction-shaped notification the parser could not read (parse_failed), an OTP-looking
 notification that was dropped although it also looked like a transaction (otp_tx_shaped), a trim of the
-Noti Inbox tab at its row cap, and credit-card expenses held back by the day's ceiling (credit_cap: possibly a
-forged flood with a leaked token, so it says so instead of "could not read"). They carry a bank code, an inbox
-row number, a time and counts: never notification text, which is attacker-controlled (whoever sends money
-writes the memo).
+Noti Inbox tab at its row cap, credit-card expenses held back by the day's ceiling (credit_cap: possibly a
+forged flood with a leaked token, so it says so instead of "could not read"), the bot's retry giving up, and
+(FT-005) pushes stored as deferred over one of noti_ingest's budgets, or refused over the deferred rows' own
+ceiling. They carry a bank code, an inbox row number, a time, counts and budget names from a closed list: never
+notification text, which is attacker-controlled (whoever sends money writes the memo).
 
 Rate limits are kept in memory, in the one process the deploy runs; a restart only loosens them. A slot is spent
 as soon as a send is attempted, even when every channel then fails: a dead channel must not be hit again by
@@ -32,6 +33,9 @@ _HOUR = timedelta(hours=1)
 # this stays a handful of entries whatever labels the client sends.
 _last_sent: dict[str, dict[str, datetime]] = {"parse_failed": {}, "otp_tx_shaped": {}}
 _last_day: dict = {}  # {once-a-day alert kind: the Vietnam calendar day it last went out}
+# The budgets noti_ingest stores a push over as deferred (FT-005). A closed list: an unknown name is shown as "?",
+# so the kinds of _last_day stay a handful and nothing a client chose reaches the text.
+PUSH_BUDGETS = frozenset({"device", "token", "pipeline", "incoming", "day_in", "day_out"})
 
 
 def _now() -> datetime:
@@ -114,13 +118,17 @@ async def alert_otp_tx_shaped(bank: str, received_at: str) -> bool:
     )
 
 
-async def _alert_once_a_day(kind: str, key: str, **counts) -> bool:
-    """At most one `kind` alert per Vietnam calendar day; `counts` are numbers and nothing else goes in the text."""
+async def _alert_once_a_day(kind: str, key: str, budget: str = "", **counts) -> bool:
+    """At most one `kind` alert per Vietnam calendar day; `counts` are numbers, `budget` (when given) a name from
+    PUSH_BUDGETS, and nothing else goes in the text."""
     try:
         today = _now().date()
         if _last_day.get(kind) == today:
             return False
-        text = t(key, **{name: int(value) for name, value in counts.items()})  # nothing attempted if it fails
+        values = {name: int(value) for name, value in counts.items()}
+        if budget:
+            values["budget"] = budget if budget in PUSH_BUDGETS else "?"
+        text = t(key, **values)  # nothing attempted if it fails
         _last_day[kind] = today
         return await _deliver(kind, text)
     except Exception as exc:
@@ -141,3 +149,16 @@ async def alert_credit_cap(cap: int) -> bool:
 async def alert_selfheal_gave_up(count: int) -> bool:
     """`count` notifications are still `error` after the bot's automatic retries; at most one alert per Vietnam day."""
     return await _alert_once_a_day("selfheal", "noti.alert.selfheal_gave_up", count=count)
+
+
+async def alert_push_deferred(budget: str) -> bool:
+    """FT-005: pushes over noti_ingest's `budget` are stored as deferred and recorded later; at most one alert per
+    budget per Vietnam day. Many of them can mean a stranger's flood of small transfers, or a leaked token."""
+    label = budget if budget in PUSH_BUDGETS else "?"
+    return await _alert_once_a_day(f"deferred:{label}", "noti.alert.push_deferred", budget=label)
+
+
+async def alert_push_refused() -> bool:
+    """FT-005: a push was refused (429, nothing stored) because the deferred rows' own ceiling was full; at most one
+    alert per Vietnam day. The iOS Shortcut does not send it again, so the owner should check the bank app."""
+    return await _alert_once_a_day("push_refused", "noti.alert.push_refused")

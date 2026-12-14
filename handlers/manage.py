@@ -88,22 +88,20 @@ async def handle_manage_callback(parts: list[str], message_id: int):
     elif action == "subs":
         bucket_id = "_".join(parts[2:])
         await _show_sub_list(bucket_id)
-    elif action == "ssel":
-        bucket_id = parts[2]
-        sub_key = "_".join(parts[3:])
-        await _show_sub_actions(bucket_id, sub_key, message_id)
-    elif action == "sren":
-        bucket_id = parts[2]
-        sub_key = "_".join(parts[3:])
-        await _prompt_rename_sub(bucket_id, sub_key)
-    elif action == "sdel":
-        bucket_id = parts[2]
-        sub_key = "_".join(parts[3:])
-        await _confirm_delete_sub(bucket_id, sub_key, message_id)
-    elif action == "csdel":
-        bucket_id = parts[2]
-        sub_key = "_".join(parts[3:])
-        await _exec_delete_sub(bucket_id, sub_key, message_id)
+    elif action in ("ssel", "sren", "sdel", "csdel"):
+        # FT-028: mg_<action>_<bucket>.<key> — bucket ids and keys both hold
+        # "_" (daily_spending), so splitting on "_" picked the wrong pair.
+        bucket_id, dot, sub_key = "_".join(parts[2:]).partition(".")
+        if not dot:
+            await tg.send_text(t("invalid_state"))   # a menu sent before this format
+        elif action == "ssel":
+            await _show_sub_actions(bucket_id, sub_key, message_id)
+        elif action == "sren":
+            await _prompt_rename_sub(bucket_id, sub_key)
+        elif action == "sdel":
+            await _confirm_delete_sub(bucket_id, sub_key, message_id)
+        else:
+            await _exec_delete_sub(bucket_id, sub_key, message_id)
     elif action == "bback":
         bucket_id = "_".join(parts[2:])
         await _show_bucket_actions(bucket_id, message_id)
@@ -310,13 +308,13 @@ async def _show_sub_list(bucket_id: str):
 
     buttons = [
         [
-            {"text": s["label"], "callback_data": f"mg_ssel_{bucket_id}_{s['key']}"}
+            {"text": s["label"], "callback_data": f"mg_ssel_{bucket_id}.{s['key']}"}
             for s in subs[i:i + 2]
         ]
         for i in range(0, len(subs), 2)
     ]
     buttons.append([{"text": t("btn.back"), "callback_data": f"mg_bback_{bucket_id}"}])
-    await tg.send_with_buttons(msg, buttons)
+    await tg.send_with_buttons(msg, tg.fit_callback_data(buttons))
 
 
 # ─── Sub-category actions ─────────────────────────────────────
@@ -326,13 +324,13 @@ async def _show_sub_actions(bucket_id: str, sub_key: str, message_id: int):
     sub_label = sh.get_sub_label(bucket_id, sub_key)
 
     await tg.edit_message(message_id, t("mg.sub_actions_title", sub=sub_label, parent=name))
-    await tg.send_with_buttons(t("mg.what_to_do"), [
+    await tg.send_with_buttons(t("mg.what_to_do"), tg.fit_callback_data([
         [
-            {"text": t("mg.btn_rename"), "callback_data": f"mg_sren_{bucket_id}_{sub_key}"},
-            {"text": t("mg.btn_delete"), "callback_data": f"mg_sdel_{bucket_id}_{sub_key}"},
+            {"text": t("mg.btn_rename"), "callback_data": f"mg_sren_{bucket_id}.{sub_key}"},
+            {"text": t("mg.btn_delete"), "callback_data": f"mg_sdel_{bucket_id}.{sub_key}"},
         ],
         [{"text": t("btn.back"), "callback_data": f"mg_subs_{bucket_id}"}],
-    ])
+    ]))
 
 
 # ─── Rename sub-category ─────────────────────────────────────
@@ -353,12 +351,13 @@ async def handle_sub_rename(text: str, state: dict):
     sub_key = state["edit_sub_key"]
     old_label = sh.get_sub_label(bucket_id, sub_key)
 
-    sh.update_sub_category(bucket_id, sub_key, text.strip())
+    renamed = sh.update_sub_category(bucket_id, sub_key, text.strip())
     sh.set_state(CHAT_ID, {
         **state, "step": "manage",
         "edit_bucket_id": None, "edit_sub_key": None,
     })
-    await tg.send_text(t("mg.renamed", old=old_label, new=text.strip()))
+    # FT-028: claim the rename only when a row actually changed.
+    await tg.send_text(t("mg.renamed", old=old_label, new=text.strip()) if renamed else t("invalid_state"))
     await _show_sub_list(bucket_id)
 
 
@@ -369,10 +368,10 @@ async def _confirm_delete_sub(bucket_id: str, sub_key: str, message_id: int):
     sub_label = sh.get_sub_label(bucket_id, sub_key)
     await tg.send_with_buttons(
         t("mg.sub_delete_confirm", sub=sub_label, parent=name),
-        [[
-            {"text": t("btn.confirm_delete"), "callback_data": f"mg_csdel_{bucket_id}_{sub_key}"},
+        tg.fit_callback_data([[
+            {"text": t("btn.confirm_delete"), "callback_data": f"mg_csdel_{bucket_id}.{sub_key}"},
             {"text": t("mg.btn_cancel_del"),  "callback_data": f"mg_subs_{bucket_id}"},
-        ]],
+        ]]),
     )
 
 
@@ -380,8 +379,11 @@ async def _exec_delete_sub(bucket_id: str, sub_key: str, message_id: int):
     """Execute soft delete on a sub-category after confirmation."""
     sub_label = sh.get_sub_label(bucket_id, sub_key)
 
-    sh.soft_delete_sub_category(bucket_id, sub_key)
-    await tg.edit_message(message_id, t("mg.sub_deleted", name=sub_label))
+    # FT-028: claim the delete only when a row actually changed.
+    if sh.soft_delete_sub_category(bucket_id, sub_key):
+        await tg.edit_message(message_id, t("mg.sub_deleted", name=sub_label))
+    else:
+        await tg.edit_message(message_id, t("invalid_state"))
     await _show_sub_list(bucket_id)
 
 
@@ -405,7 +407,7 @@ async def handle_add_cat_name(text: str, state: dict):
     nid = re.sub(r"[\u0300-\u036f]", "", nid)  # strip diacritics
     nid = re.sub(r"[^\w\s]", "", nid)            # strip emoji/symbols
     nid = re.sub(r"\s+", "_", nid.strip())
-    nid = re.sub(r"[^a-z0-9_]", "", nid)
+    nid = re.sub(r"[^a-z0-9_]", "", nid)[:sh.BUCKET_ID_MAX]   # FT-028: fits callback_data
     if not nid:
         nid = "custom"
 

@@ -31,42 +31,59 @@ async def send_daily_recap():
         return
 
     day = sh.get_daily_status(now)
+    overspent = day["spent"] - day["cap"] if day["spent"] > day["cap"] else 0
+    # Decided and written before any send: a webhook landing during one of the
+    # awaits below must not be overwritten by a later state write.
+    tg_ch = (CHAT_ID, "await_daily_excuse")
+    zalo_ch = (f"zalo:{ZALO_CHAT_ID}", "await_zalo_daily_excuse")
+    tg_asks = _arm_excuse(*tg_ch, now, overspent)
+    zalo_asks = bool(ZALO_ENABLED and ZALO_CHAT_ID) and _arm_excuse(*zalo_ch, now, overspent)
 
     if day["spent"] == 0:
         msg = (
             _tr("reports.send_daily_recap.1", v=now.strftime('%d/%m'))
         )
-        await tg.send_text(msg)
-        await _zalo_recap(msg)
+        await _deliver(msg, *tg_ch, tg_asks)
+        await _deliver(msg, *zalo_ch, zalo_asks)
         return
 
     pct = sh.calc_pct(day["spent"], day["cap"])
 
-    if day["spent"] > day["cap"]:
-        overspent = day["spent"] - day["cap"]
-        msg = (
-            _tr("reports.send_daily_recap.2", v=now.strftime('%d/%m'), v2=sh.fmt_amount(day['spent']), pct=pct, v3=sh.fmt_amount(overspent))
-        )
-        await tg.send_text(msg)
-        # Zalo gets recap WITH excuse prompt — same Y/text flow
-        zalo_recap_msg = (
-            _tr("reports.send_daily_recap.3", v=now.strftime('%d/%m'), v2=sh.fmt_amount(day['spent']), pct=pct, v3=sh.fmt_amount(overspent))
-        )
-        await _zalo_recap(zalo_recap_msg)
-        if ZALO_ENABLED and ZALO_CHAT_ID:
-            sh.set_state(f"zalo:{ZALO_CHAT_ID}", {
-                "step": "await_zalo_daily_excuse",
-                "date": now.strftime("%Y-%m-%d"),
-                "overspent": overspent,
-            })
-        sh.set_state(CHAT_ID, {"step": "await_daily_excuse", "date": now.strftime("%Y-%m-%d"), "overspent": overspent})
+    if overspent:
+        fmt = dict(v=now.strftime('%d/%m'), v2=sh.fmt_amount(day['spent']), pct=pct, v3=sh.fmt_amount(overspent))
+        # The "reply with the reason" line goes only where that reply is armed.
+        await _deliver(_tr("reports.send_daily_recap.2", **fmt) if tg_asks
+                       else _tr("reports.daily_recap.over", **fmt), *tg_ch, tg_asks)
+        await _deliver(_tr("reports.send_daily_recap.3", **fmt) if zalo_asks
+                       else _tr("reports.daily_recap.over_zalo", **fmt), *zalo_ch, zalo_asks)
     else:
         remaining = day["cap"] - day["spent"]
         msg = (
             _tr("reports.send_daily_recap.4", v=now.strftime('%d/%m'), v2=sh.fmt_amount(day['spent']), pct=pct, v3=sh.fmt_amount(remaining))
         )
-        await tg.send_text(msg)
-        await _zalo_recap(msg)
+        await _deliver(msg, *tg_ch, tg_asks)
+        await _deliver(msg, *zalo_ch, zalo_asks)
+
+
+def _arm_excuse(key: str, step: str, now, overspent) -> bool:
+    """Arm the reply to tonight's overspend note on one channel; True if armed.
+
+    FT-017 (MSG-8): only where no flow is open, or where the open step is an
+    earlier recap's unanswered question (replaced, so the reply is
+    acknowledged with tonight's amount). Any other open flow is left alone and
+    the recap does not invite a reply, which would land in that flow: a custom
+    sub name, a rename, /help, "invalid number" on a Zalo picker. On a night
+    with nothing to explain, an earlier unanswered question is closed.
+    """
+    open_step = (sh.get_state(key) or {}).get("step")
+    if open_step and open_step != step:
+        return False
+    if overspent:
+        sh.set_state(key, {"step": step, "date": now.strftime("%Y-%m-%d"), "overspent": overspent})
+        return True
+    if open_step:
+        sh.clear_state(key)
+    return False
 
 
 async def handle_daily_excuse(text: str, state: dict):
@@ -126,12 +143,27 @@ async def send_today_status():
     await tg.send_text(msg)
 
 
-async def _zalo_recap(text: str):
-    """Best-effort Zalo fan-out for daily recap. Non-fatal."""
-    if not ZALO_ENABLED or not ZALO_CHAT_ID:
+async def _deliver(text: str, key: str, step: str, armed: bool):
+    """Send one channel's recap. Never raises: it runs as a background task.
+
+    The reply was armed before the send (FT-017). If the recap never arrived,
+    take that step back while it is still ours: otherwise the owner's next
+    text gets "Noted…" for a question never seen, and new transactions queue
+    behind it.
+    """
+    zalo = key.startswith("zalo:")
+    if zalo and not (ZALO_ENABLED and ZALO_CHAT_ID):
         return
     try:
-        await messenger.send_text(text, channel="zalo", recipient_id=ZALO_CHAT_ID)
+        if zalo:
+            await messenger.send_text(text, channel="zalo", recipient_id=ZALO_CHAT_ID)
+        else:
+            sent = await tg.send_text(text)
+            if isinstance(sent, dict) and sent.get("ok") is False:
+                raise RuntimeError(f"Telegram refused it: {sent.get('description')}")
+        return
     except Exception as e:
-        print(f"[reports] Zalo recap fan-out failed (non-fatal): {e}")
+        print(f"[reports] daily recap ({'zalo' if zalo else 'telegram'}) not delivered: {e!r}")
+    if armed and (sh.get_state(key) or {}).get("step") == step:
+        sh.clear_state(key)
 

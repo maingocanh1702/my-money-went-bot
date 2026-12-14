@@ -203,6 +203,10 @@ def fake_ss(monkeypatch):
     sh._buckets_cache = {}
     sh._tx_rows_cache.update({"ts": 0.0, "rows": None})
     sh._processed_refs.clear()
+    # The same process memory on the sepay side: which ref's follow-up finished or is running.
+    import handlers.sepay as sepay
+    sepay._followups.clear()
+    sepay._followups_running.clear()
     sh._reset_processed_ref_cache()
     sh._reset_orphan_cache()
     sh._keyword_rules_cache = None

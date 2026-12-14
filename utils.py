@@ -17,6 +17,7 @@ understands the shorthand and rejects what it can't read.
 """
 from __future__ import annotations
 
+import hmac
 import re
 import unicodedata
 import math
@@ -157,6 +158,22 @@ def md_safe(text) -> str:
     bank description loses nothing a person needs to read.
     """
     return "".join(ch for ch in str(text) if ch not in _MD_ENTITY_CHARS)
+
+
+def secret_matches(presented, expected) -> bool:
+    """Constant-time check of a credential a request presented (FT-040).
+
+    hmac.compare_digest(str, str) raises TypeError when either side holds a
+    non-ASCII character, so a header such as "é" turned an auth check into an
+    unhandled 500. UTF-8 bytes take any text ("surrogatepass": JSON can carry
+    lone surrogates); a missing (None) or non-text value never matches.
+    """
+    if not isinstance(presented, str) or not isinstance(expected, str):
+        return False
+    return hmac.compare_digest(
+        presented.encode("utf-8", "surrogatepass"),
+        expected.encode("utf-8", "surrogatepass"),
+    )
 
 
 def parse_budget_amount(text: str) -> int | None:

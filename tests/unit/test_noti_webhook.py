@@ -320,6 +320,7 @@ async def test_the_phone_gets_the_same_answer_whatever_the_outcome(bot, monkeypa
 
     # Not a budget test: four of these five outcomes reach the pipeline, all in one minute.
     monkeypatch.setattr(noti_ingest, "PROCESS_LIMIT_PER_MIN", noti_ingest.PROCESS_TOKEN_LIMIT_PER_MIN)
+    monkeypatch.setattr(noti_ingest, "INCOMING_LIMIT_PER_MIN", noti_ingest.PROCESS_TOKEN_LIMIT_PER_MIN)
     seed_tcb("1111")
     answers = [
         await post(live(1)),                                                    # recorded
@@ -336,76 +337,80 @@ async def test_the_phone_gets_the_same_answer_whatever_the_outcome(bot, monkeypa
 
 
 # ─── The process-mode ceilings ──────────────────────────────────────────────
-# PROCESS_LIMIT_PER_MIN transactions and PROCESS_TOKEN_LIMIT_PER_MIN stored notifications of any kind a minute.
-# The bot fixture raises the per-device limit, so these are the ceilings that bind.
+# PROCESS_LIMIT_PER_MIN transactions (INCOMING_LIMIT_PER_MIN of them incoming) and PROCESS_TOKEN_LIMIT_PER_MIN stored
+# notifications of any kind a minute. The bot fixture raises the per-device limit, so these are the ceilings that
+# bind. FT-005: a push that can become a transaction is stored as deferred over them, never refused.
 
-async def test_in_process_mode_a_transaction_over_its_ceiling_is_refused_before_it_is_stored(bot, limiter_clock):
+async def test_in_process_mode_a_transaction_over_its_ceiling_is_stored_deferred_not_run(bot, limiter_clock):
     from handlers import noti_ingest
 
     seed_tcb("1111")
-    ceiling = noti_ingest.PROCESS_LIMIT_PER_MIN
+    ceiling = noti_ingest.INCOMING_LIMIT_PER_MIN
     for n in range(ceiling):
         assert (await post(incoming(n))).json() == ACCEPTED
 
-    refused = await post(incoming(ceiling))
+    deferred = await post(incoming(ceiling))
 
-    assert refused.status_code == 429 and refused.headers["retry-after"] == "60"
-    assert len(inbox()) == ceiling and len(transactions()) == ceiling       # nothing of it was stored
+    assert deferred.status_code == 200 and deferred.json() == ACCEPTED
+    assert statuses()[-1] == ("captured", "deferred:incoming")              # stored, for the bot's own retry
+    assert len(transactions()) == ceiling                                   # but not run
     limiter_clock[0] += 61                                                  # the window slides
-    assert (await post(incoming(ceiling))).json() == ACCEPTED
+    assert (await post(incoming(ceiling + 1))).json() == ACCEPTED
     assert statuses()[-1] == ("recorded", "")
 
 
 async def test_in_process_mode_the_token_ceiling_counts_every_stored_notification(bot, limiter_clock):
-    """Transactions and pushes with no amount together, and below the capture ceiling. A refused request spends
-    nothing: after the refused transaction, the promos still fill the token ceiling exactly."""
+    """Transactions and pushes with no amount together, and below the capture ceiling. A deferred push spends none
+    of these ceilings: after it, the promos still fill the token ceiling exactly."""
     from handlers import noti_ingest
 
     seed_tcb("1111")
-    token, ceiling = noti_ingest.PROCESS_TOKEN_LIMIT_PER_MIN, noti_ingest.PROCESS_LIMIT_PER_MIN
+    token, ceiling = noti_ingest.PROCESS_TOKEN_LIMIT_PER_MIN, noti_ingest.INCOMING_LIMIT_PER_MIN
     assert token < noti_ingest.TOKEN_LIMIT_PER_MIN
     for n in range(ceiling):
         assert (await post(incoming(n))).json() == ACCEPTED
-    assert (await post(incoming(ceiling))).status_code == 429               # over the transaction ceiling
+    assert (await post(incoming(ceiling))).json() == ACCEPTED               # over the transaction ceiling: deferred
     for _ in range(token - ceiling):
         assert (await post(push(1, **PROMO))).json() == ACCEPTED
 
     over = await post(push(1, **PROMO))                                     # one more stored notification of any kind
 
     assert over.status_code == 429
-    assert len(inbox()) == token
+    assert len(inbox()) == token + 1                                        # the promos and transactions, the deferred row
 
 
 async def test_promos_spend_only_the_token_ceiling(bot, monkeypatch, limiter_clock):
-    """Once pushes with no amount have spent the token ceiling, transactions are refused too, by that ceiling alone:
-    lift it, and exactly PROCESS_LIMIT_PER_MIN transactions get in, so neither the promos nor the refused attempts
-    spent the transaction ceiling."""
+    """Once pushes with no amount have spent the token ceiling, transactions are deferred too, by that ceiling alone:
+    lift it, and exactly INCOMING_LIMIT_PER_MIN incoming transactions get through, so neither the promos nor the
+    deferred attempts spent the transaction ceiling."""
     from handlers import noti_ingest
 
     seed_tcb("1111")
-    token, ceiling = noti_ingest.PROCESS_TOKEN_LIMIT_PER_MIN, noti_ingest.PROCESS_LIMIT_PER_MIN
+    token, ceiling = noti_ingest.PROCESS_TOKEN_LIMIT_PER_MIN, noti_ingest.INCOMING_LIMIT_PER_MIN
     for _ in range(token):
         assert (await post(push(1, **PROMO))).json() == ACCEPTED
     assert (await post(push(1, **PROMO))).status_code == 429
     for n in range(ceiling):
-        assert (await post(incoming(n))).status_code == 429                 # the token ceiling is spent
+        assert (await post(incoming(n))).json() == ACCEPTED                 # the token ceiling is spent: deferred
 
     monkeypatch.setattr(noti_ingest, "PROCESS_TOKEN_LIMIT_PER_MIN", 100)
     for n in range(ceiling):
         assert (await post(incoming(n))).json() == ACCEPTED
-    assert (await post(incoming(ceiling))).status_code == 429               # now the transaction ceiling binds
-    assert statuses() == [("skipped_non_tx", "")] * token + [("recorded", "")] * ceiling
+    assert (await post(incoming(ceiling))).json() == ACCEPTED               # now the transaction ceiling binds
+    assert statuses() == ([("skipped_non_tx", "")] * token + [("captured", "deferred:token")] * ceiling
+                          + [("recorded", "")] * ceiling + [("captured", "deferred:incoming")])
 
 
 async def test_a_transaction_shaped_push_the_parser_cannot_read_spends_the_transaction_ceiling(bot, limiter_clock):
-    """It costs an alert and its inbox writes, and a token holder could send it in a loop."""
+    """It costs an alert and its inbox writes, and a token holder could send it in a loop. Its direction is unknown,
+    so it spends the incoming ceiling, the one a stranger's transfers reach (FT-005)."""
     from handlers import noti_ingest
 
-    ceiling = noti_ingest.PROCESS_LIMIT_PER_MIN
+    ceiling = noti_ingest.INCOMING_LIMIT_PER_MIN
     for _ in range(ceiling):
         assert (await post(push(1, **UNREADABLE))).json() == ACCEPTED
-    assert (await post(push(1, **UNREADABLE))).status_code == 429
-    assert len(inbox()) == ceiling
+    assert (await post(push(1, **UNREADABLE))).json() == ACCEPTED          # over it: stored, not run
+    assert statuses() == [("parse_failed", "")] * ceiling + [("captured", "deferred:incoming")]
 
 
 async def test_a_push_that_parses_spends_the_transaction_ceiling_even_without_the_shape(bot, monkeypatch,
@@ -415,10 +420,11 @@ async def test_a_push_that_parses_spends_the_transaction_ceiling_even_without_th
 
     seed_tcb("1111")
     monkeypatch.setattr(noti_ingest, "is_transaction_shaped_notification", lambda _payload: False)
-    ceiling = noti_ingest.PROCESS_LIMIT_PER_MIN
+    ceiling = noti_ingest.INCOMING_LIMIT_PER_MIN
     for n in range(ceiling):
         assert (await post(incoming(n))).json() == ACCEPTED
-    assert (await post(incoming(ceiling))).status_code == 429
+    assert (await post(incoming(ceiling))).json() == ACCEPTED
+    assert statuses()[-1] == ("captured", "deferred:incoming")
 
 
 async def test_capture_mode_keeps_exactly_the_phase_0_token_ceiling(bot, monkeypatch, limiter_clock):
@@ -520,6 +526,7 @@ async def test_an_unreadable_transaction_stays_in_the_inbox_and_alerts_once_per_
 
     await post(push(1, **UNREADABLE))                       # same bank, same hour: kept, not alerted again
     assert len(bot.sent) == 1 and statuses()[-1] == ("parse_failed", "")
+    limiter_clock[0] += 61                                  # a third in that minute would be deferred (FT-005)
     await post(push(1, bank_hint="cake", **UNREADABLE))     # another bank has its own hour (cake is a stub: unread)
     assert len(bot.sent) == 2 and "*cake*" in bot.sent[-1]
     alert_clock[0] += timedelta(hours=1)
@@ -528,7 +535,11 @@ async def test_an_unreadable_transaction_stays_in_the_inbox_and_alerts_once_per_
     assert len(bot.sent) == 3 and "*tcb*" in bot.sent[-1]
 
 
-async def test_an_alert_names_a_known_bank_or_a_question_mark_and_nothing_else(bot):
+async def test_an_alert_names_a_known_bank_or_a_question_mark_and_nothing_else(bot, monkeypatch):
+    from handlers import noti_ingest
+
+    # Not a budget test: three incoming-shaped pushes in one minute (FT-005 would defer the third).
+    monkeypatch.setattr(noti_ingest, "INCOMING_LIMIT_PER_MIN", noti_ingest.PROCESS_LIMIT_PER_MIN)
     await post(push(1, bank_hint="TCB", **UNREADABLE))                # a known bank, in capitals
     await post(push(1, bank_hint="TK 19031234561111 MEMOSECRET", **UNREADABLE))
     await post(push(1, bank_hint="vietcombank", **UNREADABLE))        # plain, but unknown: the same "?" slot
@@ -774,6 +785,7 @@ async def test_every_outcome_logs_one_line_and_nothing_from_the_notification(bot
 
     monkeypatch.setattr(noti_ingest, "PROCESS_TOKEN_LIMIT_PER_MIN", 50)    # process mode's own token ceiling
     monkeypatch.setattr(noti_ingest, "PROCESS_LIMIT_PER_MIN", 50)
+    monkeypatch.setattr(noti_ingest, "INCOMING_LIMIT_PER_MIN", 50)
     seed_tcb("1111")
     memo = "NGUYEN VAN MEMOSECRET"
     secret = live(1, title="+ VND 73,519", body=live(1)["body"].replace("NGUYEN VAN A chuyen tien", memo))
@@ -805,7 +817,9 @@ async def test_every_outcome_logs_one_line_and_nothing_from_the_notification(bot
     with monkeypatch.context() as patched:
         patched.setattr(sh, "append_noti_inbox_row", lambda _v: (_ for _ in ()).throw(RuntimeError(memo)))
         await send(secret, "sheet_error")
-    monkeypatch.setattr(noti_ingest, "PROCESS_LIMIT_PER_MIN", 0)      # the process budget turns it away
+    monkeypatch.setattr(noti_ingest, "PROCESS_LIMIT_PER_MIN", 0)      # over the process budget: stored, deferred
+    await send(secret, "deferred")
+    monkeypatch.setattr(noti_ingest, "DEFERRED_ROWS_PER_MIN", 0)      # over the deferred rows' own: turned away
     await send(secret, "rate_limited")
 
     captured = capsys.readouterr()

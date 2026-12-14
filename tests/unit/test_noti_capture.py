@@ -1145,6 +1145,11 @@ async def test_a_dropped_otp_logs_no_label_at_all(phone, capsys):
     "do not " * 2300, "don" + "'" * 16000, "mat " * 4000, "de xac " * 2300, "khong chia se " * 1100,
     "ma cua ban " * 1400, "otps " * 3000, "ma" + "_" * 16000 + "pin", "ma\n\t" * 5000, "login" + "_" * 16000 + "cod",
     "\u200b" * 16000, "\ufdfa" * 5000,       # invisible characters; characters that expand 18x under NFKD
+    # FT-034 review: "_" is both a separator and a word character, so "your" / "<app>" + one word + "code" was cubic
+    # (16.8 s for 3,200 underscores); and the worst case of every rule FT-034 added.
+    "your" + "_" * 16000 + "x", "google" + "_" * 16000 + "x", "zalo" + "_a" * 8000, "your_code_" * 1600,
+    "pin" + " " * 16000 + ":" + " " * 16000 + "x", "1234" + "_" * 16000 + "is", "482913" + "." * 16000,
+    "khong" + "_" * 16000 + "chia", "use" + "_" * 16000 + "1234", "hieu" + "_" * 16000 + "luc",
 ])
 def test_the_otp_filter_is_linear_on_hostile_text(hostile):
     """The filter runs on the event loop over up to 16 KB of attacker-chosen text: a quadratic pattern in the

@@ -14,25 +14,57 @@ from config import SHEETS as S
 def test_cron_secret_accepted_in_authorization_header(monkeypatch):
     """A long-lived secret must not have to travel in the query string."""
     monkeypatch.setattr(main, "CRON_SECRET", "s3cret")
-    assert main._cron_authorized("", "Bearer s3cret") is True
-    assert main._cron_authorized("", "bearer s3cret") is True   # scheme is case-insensitive
-    assert main._cron_authorized("", "Apikey s3cret") is True
+    assert main._cron_authorized("Bearer s3cret") is True
+    assert main._cron_authorized("bearer s3cret") is True   # scheme is case-insensitive
+    assert main._cron_authorized("Apikey s3cret") is True
 
 
 def test_cron_secret_header_rejects_wrong_value(monkeypatch):
     monkeypatch.setattr(main, "CRON_SECRET", "s3cret")
-    assert main._cron_authorized("", "Bearer wrong") is False
-    assert main._cron_authorized("", "s3cret") is False          # no scheme
-    assert main._cron_authorized("", "Basic s3cret") is False    # wrong scheme
-    assert main._cron_authorized("", "Bearer ") is False
-    assert main._cron_authorized("", None) is False
+    assert main._cron_authorized("Bearer wrong") is False
+    assert main._cron_authorized("s3cret") is False          # no scheme
+    assert main._cron_authorized("Basic s3cret") is False    # wrong scheme
+    assert main._cron_authorized("Bearer ") is False
+    assert main._cron_authorized(None) is False
 
 
-def test_cron_secret_query_string_still_works(monkeypatch):
-    """An existing crontab must not break when the header path lands."""
+async def _post_trigger(path, *, params=None, headers=None):
+    from httpx import ASGITransport, AsyncClient
+    async with AsyncClient(transport=ASGITransport(app=main.app), base_url="http://test") as client:
+        return await client.post(path, params=params or {}, headers=headers or {})
+
+
+async def test_correct_cron_secret_in_query_string_is_refused(monkeypatch):
+    """FT-004: every caller (GitHub cron, crontab.txt, scripts/) sends the header,
+    and Traefik's access log keeps the query string. A secret accepted from the
+    URL is a secret one log read away from leaking, so the URL path is closed."""
+    started = []
+
+    async def weekly():
+        started.append("weekly")
+
     monkeypatch.setattr(main, "CRON_SECRET", "s3cret")
-    assert main._cron_authorized("s3cret") is True
-    assert main._cron_authorized("wrong", "Bearer wrong") is False
+    monkeypatch.setattr(main, "run_weekly_summary", weekly)
+    response = await _post_trigger("/trigger/weekly", params={"secret": "s3cret"})
+    assert response.status_code == 403
+    assert started == []
+
+
+async def test_triggers_refuse_everything_when_cron_secret_is_unset(monkeypatch):
+    """FT-004: an empty CRON_SECRET used to open every /trigger/* route. Production
+    config refuses to boot without it, but the route itself must fail closed too."""
+    started = []
+
+    async def weekly():
+        started.append("weekly")
+
+    monkeypatch.setattr(main, "CRON_SECRET", "")
+    monkeypatch.setattr(main, "run_weekly_summary", weekly)
+    for headers in ({}, {"Authorization": "Bearer "}, {"Authorization": "Bearer x"}):
+        response = await _post_trigger("/trigger/weekly", headers=headers)
+        assert response.status_code == 403, headers
+    assert main._cron_authorized(None) is False
+    assert started == []
 
 
 def test_every_trigger_route_reads_the_authorization_header():

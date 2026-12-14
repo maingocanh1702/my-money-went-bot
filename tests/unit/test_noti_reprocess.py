@@ -1109,10 +1109,10 @@ async def test_without_the_cron_secret_nothing_runs(recorder, bearer, params):
     assert recorder == []
 
 
-async def test_the_secret_in_a_bearer_header_or_in_the_query_gets_in(recorder):
+async def test_only_the_secret_in_a_bearer_header_gets_in(recorder):
     assert (await post(bearer=CRON)).status_code == 200
-    assert (await post({"secret": CRON}, bearer=None)).status_code == 200
-    assert len(recorder) == 2
+    assert (await post({"secret": CRON}, bearer=None)).status_code == 403   # FT-004: the URL is not a credential
+    assert len(recorder) == 1
 
 
 async def test_validation_comes_after_the_secret_so_a_stranger_learns_nothing(recorder):

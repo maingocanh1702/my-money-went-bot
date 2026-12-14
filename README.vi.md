@@ -563,7 +563,7 @@ SePay phủ tài khoản ngân hàng. Thẻ — và bất kỳ ngân hàng nào 
 
 1. Tạo `EMAIL_SECRET` (`openssl rand -hex 16`) và set trên Railway.
 2. Vào [script.google.com](https://script.google.com) → New project → paste [`google_apps_script.js`](google_apps_script.js).
-3. Thay 2 placeholder ở đầu file: `WEBHOOK_URL` = `https://<your-domain>/webhook/email`, `WEBHOOK_SECRET` = `EMAIL_SECRET` của bạn.
+3. Thay placeholder ở đầu file: `WEBHOOK_URL` = `https://<your-domain>/webhook/email`. Secret không ghi trong file: vào **Project Settings → Script properties** và thêm `WEBHOOK_SECRET` = `EMAIL_SECRET` của bạn.
 4. Chạy `checkBankEmails` một lần để cấp quyền Gmail, rồi chạy `bootstrapProcessed` một lần để bot không xử lý lại cả hộp thư cũ.
 5. **Triggers → Add trigger** → `checkBankEmails` → time-driven → mỗi phút.
 6. Quẹt thẻ một khoản nhỏ. Bot ping; onboard nguồn này là **🧾 Credit** (bot hỏi hạn mức, ngày sao kê, ngày đến hạn).

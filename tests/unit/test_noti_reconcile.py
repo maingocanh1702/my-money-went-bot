@@ -873,19 +873,18 @@ async def test_real_rows_show_a_notification_alone_and_an_email_alone(fake_world
 
 
 @pytest.mark.asyncio
-async def test_the_bots_account_blind_dedup_shows_up_as_an_email_only(fake_world, capsys):
+async def test_another_account_paying_the_same_amount_leaves_the_missed_notification_an_email_only(
+        fake_world, capsys):
     """Account 1111's email arrived (its notification was missed). Seconds later account 2222 receives the SAME
-    amount: its notification is declined as a duplicate of that email, because the bot's dedup ignores the account,
-    and 2222's own email is then recorded. Two emails, one notification line between them: one is email_only.
-
-    What reconcile CANNOT see: an Excluded Events line carries no account, so if 2222's email had never come,
-    the dropped notification would pair with 1111's email and the loss would read as matched."""
+    amount. The bot's dedup used to ignore the account and declined 2222's notification as a duplicate of 1111's
+    email; it compares accounts now (FT-015), so 2222's notification is recorded and 2222's own email is the
+    duplicate. Two emails, one notification: 1111's email is email_only either way."""
     _accounts("1111", "2222")
     await _arrive(email=_delivery("email_tcb", "EMAILREF1111", "1111", seconds_ago=300))
     await _arrive(noti=_delivery("noti_tcb", "tcb:333333:cccccccc", "2222", seconds_ago=290))
     await _arrive(email=_delivery("email_tcb", "EMAILREF2222", "2222", seconds_ago=285))
     excluded = [r for r in _excluded_lines() if r[7] == "cross_source_duplicate"]
-    assert [r[2] for r in excluded] == ["noti"]                              # the dedup really did drop 2222's notification
+    assert [r[2] for r in excluded] == ["email"]                             # 2222's own email, not its notification
 
     assert rc.main([]) == 0
     out = capsys.readouterr().out

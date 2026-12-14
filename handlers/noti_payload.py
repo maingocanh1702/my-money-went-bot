@@ -133,8 +133,11 @@ def fold_text(text: str) -> str:
     return "".join(kept).replace("đ", "d")
 
 
-# A closed list of phrases, matched on folded text. No nested quantifiers, so
-# the match is linear in the text length. The phrase alone is enough: a
+# A closed list of phrases, matched on folded text. The match stays linear in the text length because no two
+# neighbouring repeats can take the same character: a run of separators (_S) is always followed by a literal, a
+# digit or [^\W_] (a letter or digit, never "_": \w would also take the underscores _S takes, and "your" followed by
+# 16 KB of "_" then cost minutes, FT-034 review); every other window is bounded. test_noti_capture.py and
+# test_sec_r1_noti.py time it on hostile text. The phrase alone is enough: a
 # Vietnamese OTP message puts the code far from the keyword ("Ma OTP de xac
 # nhan giao dich chuyen tien 5,000,000 VND den TK ... la 482913"), so "a code
 # next to the word" would let the most common format through.
@@ -149,15 +152,25 @@ def fold_text(text: str) -> str:
 # A false positive costs one notification that email still covers; a false
 # negative stores a live code. A plain "ma GD 123456" (a transaction reference)
 # is NOT matched: banks print those on ordinary notifications.
+#
+# FT-034 (PI-10) added wordings the screen let through: "ma token", "ma bi mat" and "code xac nhan"; a validity in
+# minutes ("co hieu luc trong 5 phut"); and, only next to an OTP-length code (_CODE), "PIN: 4829", "your <app> code
+# 482-913", "<app> code 48291" for the apps that send login codes, "use 482913 to confirm", "482913 is your ...
+# confirmation" and "482913. Khong cung cap cho bat ky ai". The code is what keeps a merchant ("ZALO QR CODE",
+# "GOOGLE PLAY CODE" on a card push that has no email copy) or a memo ("khong chia se cho ai", "Use 2026 to pay")
+# from dropping a real transaction. Still never a bare "code + digits": "Transaction code: 123456" and "Postal code
+# 100000" are ordinary text.
 _S = r"[\s_-]+"
+_CODE = r"(?:\d{3}[ -]\d{3}|\d{4,8})(?!\d)"   # 4 to 8 digits, or two groups of 3 ("482-913")
+_DONT_SHARE = rf"(?:khong|dung){_S}(?:chia{_S}se|cung{_S}cap|tiet{_S}lo){_S}cho{_S}(?:bat{_S}ky{_S})?ai"
 _OTP_RE = re.compile(
     r"otps?(?![a-z])"
     r"|\bpasscode\b"
     rf"|\b(?:one[\s_-]*time|temporary){_S}(?:password|code|passcode|pin)\b"
     r"|\b(?:verification|security|confirmation|authentication|auth|login|log[\s_-]*in|sign[\s_-]*in"
     r"|access|activation|2fa|mfa|pin)[\s_-]*code\b"
-    rf"|\bma(?:{_S}so)?{_S}(?:xac{_S}(?:thuc|nhan|minh)|bao{_S}mat|kich{_S}hoat|dang{_S}nhap|truy{_S}cap|pin"
-    rf"|dung{_S}(?:mot|1){_S}lan)\b"
+    rf"|\b(?:ma|code)(?:{_S}so)?{_S}(?:xac{_S}(?:thuc|nhan|minh)|bao{_S}mat|kich{_S}hoat|dang{_S}nhap|truy{_S}cap"
+    rf"|pin|token|bi{_S}mat|dung{_S}(?:mot|1){_S}lan)\b"
     rf"|\bmat{_S}(?:khau|ma)\b"
     r"|\b(?:password|passwd|verify|verification)\b"
     rf"|\bnhap{_S}ma\b"
@@ -165,12 +178,25 @@ _OTP_RE = re.compile(
     rf"|\b(?:to|and){_S}(?:sign|log){_S}in\b"
     rf"|\bde{_S}xac{_S}(?:thuc|nhan|minh)\b"
     rf"|\b(?:khong|dung){_S}(?:chia{_S}se|cung{_S}cap|tiet{_S}lo){_S}ma\b"
+    rf"|\b{_CODE}\W{{0,5}}{_DONT_SHARE}\b|\b{_DONT_SHARE}\W{{0,5}}{_CODE}"
     rf"|\b(?:do{_S}not|don['\u2019]?t|never){_S}share\b"
     rf"|\byour{_S}code\b"
+    rf"|\byour{_S}[^\W_]+{_S}code[\s:]*{_CODE}"
+    rf"|\b(?:telegram|whatsapp|viber|zalo|facebook|instagram|google|microsoft|apple)(?:{_S}[^\W_]+)?{_S}code[\s:]*{_CODE}"
     rf"|\bis{_S}your\b[^\n]{{0,40}}?\bcode\b"
+    rf"|\b{_CODE}{_S}is{_S}your\b[^\n]{{0,40}}?\b(?:code|confirmation|verification|password|pin)\b"
+    rf"|\b(?:use|enter){_S}{_CODE}{_S}(?:as{_S}your|to{_S}(?:confirm|verify|complete|authenticate|authori[sz]e"
+    rf"|approve|activate|access|continue|proceed|reset|validate))\b"
+    rf"|\bpin\s*:\s*{_CODE}"
     rf"|\bcode{_S}is[\s:]*\d{{4,8}}\b"
     rf"|\bma{_S}cua{_S}(?:ban|quy{_S}khach)\b"
+    rf"|\b(?:hieu{_S}luc|het{_S}han)(?:{_S}(?:trong|sau))?{_S}\d{{1,3}}{_S}(?:phut|giay)\b"
+    rf"|\b(?:valid{_S}for|expires?{_S}in){_S}\d{{1,3}}{_S}(?:minutes?|mins?|seconds?|secs?)\b"
 )
+# FT-034 (PI-10): Cyrillic and Greek letters that look like Latin ones ("\u041e\u0422\u0420" in Cyrillic reads as OTP). Applied
+# for this screen only, after fold_text: the parsers keep their own folding, so a lookalike can never make a push
+# read as a bank's.
+_LOOKALIKES = str.maketrans("\u0430\u0432\u0435\u0451\u043a\u043c\u043d\u043e\u0440\u0441\u0442\u0443\u0445\u0456\u0458\u0455\u0501\u04bb\u04cf\u03b1\u03b2\u03b5\u03b9\u03ba\u03bd\u03bf\u03c1\u03c4\u03c5\u03c7\u03b3", "abeekmhopctyxijsdhlabeikvoptuxy")
 
 
 def looks_like_otp(*texts: str) -> bool:
@@ -182,21 +208,92 @@ def looks_like_otp(*texts: str) -> bool:
     A false positive costs one notification that email still covers; a false
     negative stores a live one-time code, which the privacy promise forbids.
     """
-    return bool(_OTP_RE.search(fold_text("\n".join(texts))))
+    return bool(_OTP_RE.search(fold_text("\n".join(texts)).translate(_LOOKALIKES)))
 
 
 # ─── Masking before storage ──────────────────────────────────────
 
 _LONG_DIGIT_RUN = re.compile(r"\d{8,}")
+# FT-034 (PI-11): the same numbers written in groups, joined by ONE space or dash: "1903 1234 5611 11",
+# "0912-345-678", a card in fours, "CCCD 0792 0300 1234". Never dots or commas, and never a line break: those group
+# the thousands of the amounts and balances, or end the lines, that the parsers read back from a stored row (a
+# deferred push is recorded from that row alone).
+_JOIN = r"[   \-‐-–]"
+_DIGIT_RUN = re.compile(rf"(?<!\d)\d+(?:{_JOIN}\d+)*")   # maximal: one pass, linear in the text length
+_GROUP = re.compile(r"\d+")
+# A run of groups next to a currency marker is an amount ("10 000 000 VND", "VND 10 000 000", "12 345 678d"), whatever
+# the thousands are joined with: it is never read as an account number (FT-034 review).
+_CURRENCY_AFTER = re.compile(
+    r"[   ]?(?:vn[dđ]|đồng|dong|đ|₫|hkd|usd|sgd|eur|d)(?![^\W\d_])", re.IGNORECASE)
+_CURRENCY_BEFORE = re.compile(r"(?:vn[dđ]|đ|₫|hkd|usd|sgd|eur)[   ]?\Z", re.IGNORECASE)
+_ATTACHED = re.compile(r"(?:\d[/:.,]|\*)\Z")   # the end of a date, time, amount or mask a first group belongs to
+
+
+def _keep_last_four(text: str) -> str:
+    """Every digit but the last 4 a star; every other character (a joiner) where it was."""
+    hide = sum(c.isdecimal() for c in text) - 4
+    out = []
+    for c in text:
+        if hide > 0 and c.isdecimal():
+            c, hide = "*", hide - 1
+        out.append(c)
+    return "".join(out)
+
+
+def _holds_a_long_number(sizes: list) -> bool:
+    """Whether groups of these sizes hold a number of 8+ digits: a group of 8+, or groups that read as one number.
+    A group between two others has 3+ digits, so a date and a time never read as one ("2026-12-04 17:26" is
+    2026-12 and 04 17)."""
+    if max(sizes) >= 8:
+        return True
+    i = 0
+    while i < len(sizes) - 1:
+        j = i + 1
+        while j < len(sizes) - 1 and sizes[j] >= 3:
+            j += 1
+        if sum(sizes[i:j + 1]) >= 8:
+            return True
+        i = j + 1
+    return False
+
+
+def _mask_each_long_group(text: str) -> str:
+    """Each group of 8+ digits on its own, its last 4 kept: the rule from before FT-034."""
+    return _LONG_DIGIT_RUN.sub(lambda m: "*" * (len(m.group()) - 4) + m.group()[-4:], text)
+
+
+def _mask_run(match: re.Match) -> str:
+    run, text, start = match.group(), match.string, match.start()
+    groups = [group.start() for group in _GROUP.finditer(run)]
+    # The marker is looked for right after the run, or in the 5 characters before it: the pass stays linear.
+    amount = _CURRENCY_AFTER.match(text, match.end()) or _CURRENCY_BEFORE.search(text, max(0, start - 5), start)
+    # A first group that continues a token before it ("04/12 1903...", "17:26 ...", a masked "****5678 1234") is
+    # not part of the number after it: a date keeps its day, and masking twice changes nothing.
+    head = 1 if len(groups) > 1 and _ATTACHED.search(text, max(0, start - 2), start) else 0
+    # A run holding a group of 8+ digits is never an amount: masking splits such a run, and the piece
+    # left away from the marker would be masked again on a second pass (stored row != live push).
+    if (amount and max(len(g) for g in _GROUP.findall(run)) < 8) or len(groups) - head < 2:
+        return _mask_each_long_group(run)
+    number = run[groups[head]:]
+    sizes = [len(group) for group in _GROUP.findall(number)]
+    # Groups: one number, masked whole (no group of it left readable) when it holds 8+ digits.
+    return _mask_each_long_group(run[:groups[head]]) + (_keep_last_four(number) if _holds_a_long_number(sizes)
+                                                        else number)
 
 
 def mask_long_digit_runs(text: str) -> str:
-    """Every run of 8 or more digits -> stars, keeping its last 4 ("19031234561111" -> "**********1111").
+    """Every number of 8 or more digits -> stars, keeping its last 4 ("19031234561111" -> "**********1111"), whether
+    its digits are written together or in groups joined by one space or dash ("1903 1234 5611 11" ->
+    "**** **** **11 11"; "1903 12345611 11" -> "**** ******11 11": a run of groups is masked whole). A run of
+    groups next to a currency marker is an amount and keeps its groups.
 
     TCB pushes print the whole account number and Noti Inbox keeps the text for weeks, so title, subtitle
-    and body are masked before a row is stored. The length is kept, and a masked run is a run of 4 digits,
-    so masking twice changes nothing: the parser hashes the masked form, which is how a stored row
-    reproduces the reference of the live notification it came from (handlers/noti_parser_tcb.py).
-    Any Unicode digit counts, fullwidth included: a number is masked however it is written.
+    and body are masked before a row is stored. Only digits turn into stars, so the length and every other
+    character keep their place (noti_parser._shape_text relies on it), and masking twice changes nothing: the
+    parser hashes the masked form, which is how a stored row reproduces the reference of the live notification
+    it came from (handlers/noti_parser_tcb.py). A number written in one piece is masked as before FT-034. A run
+    of groups can cross a single space but never a line break, so a parser that keys on part of a line must cut
+    it at a label or a line break, as the TCB, OCB and TPB parsers do. Any Unicode digit counts, fullwidth
+    included: a number is masked however it is written.
     """
-    return _LONG_DIGIT_RUN.sub(lambda m: "*" * (len(m.group()) - 4) + m.group()[-4:], text)
+    return _DIGIT_RUN.sub(_mask_run, text)

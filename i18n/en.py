@@ -87,6 +87,7 @@ STRINGS: dict[str, str] = {
     "al.invalid_number":    "⚠️ Invalid number. Try again (e.g. `3000000`, `3tr`, `500k`, or `0` for tracking-only).",
     "al.negative":          "⚠️ Number must be ≥ 0. `0` = tracking-only with no cap.",
     "al.new_name_prompt":   "📝 New category name? _(e.g. Hanoi Trip)_",
+    "al.add_duplicate_id":  "⚠️ *{name}* is shortened to the id `{id}`, which another category already uses.\nEnter a different name:",
     "al.summary_title":     "✅ *Budget for {month}:*",
     "al.summary_total":     "Total budgeted",
     "al.summary_add_more":  "Add more?",
@@ -154,6 +155,11 @@ STRINGS: dict[str, str] = {
     "tx.budget_bar":        "{name}: {spent}/{budget} {bar} {pct}%",
     "tx.over_budget":       "⚠️ *{name}* — {pct}% over budget!",
     "tx.near_budget":       "🔔 *{name}* — {pct}% of budget used",
+    # A recorded expense whose category picker never reached the owner (handlers/sepay.py, FT-014).
+    "sepay.followup_failed": (
+        "⚠️ Row {row} (`{description}`, {amount}) was recorded, but its category picker could not be shown. "
+        "Use /recat {row} to categorize it."
+    ),
 
     # ── /cashback ─────────────────────────────────────────────
     "cb.title":             "💳 *Cashback — {name}*",
@@ -209,7 +215,7 @@ STRINGS: dict[str, str] = {
     "cb.mcc_not_found":     "⚠️ No active pattern `{pattern}`. Check the list above.",
     "cb.mcc_del_need_input": "⚠️ Need `del <pattern>` (e.g. `del WINMART`).",
     "cb.mcc_renamed":       "✏️ Renamed `{old}` → `{new}`. Its MCC and label are unchanged.",
-    "cb.mcc_ren_need_input": "⚠️ Need `ren <old> <new>` (e.g. `ren WIMART WINMART`).",
+    "cb.mcc_ren_need_input": "⚠️ Need `ren <old> <new>` (e.g. `ren WIMART WINMART`). Put a name with a space in double quotes: `ren \"SIEUTHIABC HCM\" SIEUTHIABC`.",
     "cb.mcc_ren_conflict":  "⚠️ `{pattern}` is already an active pattern. Remove one of them first (`del <pattern>`), then rename.",
     "cb.mcc_ren_same":      "ℹ️ `{pattern}` is already spelled that way.",
     "cb.mcc_skipped":       "🚫 `{pattern}` will not earn cashback, and the bot will stop asking about it.",
@@ -300,6 +306,12 @@ STRINGS: dict[str, str] = {
 
     # ── Noti ingest alerts (handlers/noti_alerts.py) ──────────
     # Never carry notification text: bank label, row number, time and counts only.
+    # handlers/sepay.py, at most once a day: bank code and time only, never the memo.
+    "tx.alert.future_dated": (
+        "⚠️ A *{bank}* transaction dated {time}, later than when the bot received it, was NOT recorded "
+        "(tab \"{tab}\", reason `future_dated`). If it is real, check the bank app and add it by hand. "
+        "No more alerts of this kind today."
+    ),
     "noti.alert.parse_failed": (
         "⚠️ A *{bank}* notification looks like a transaction but the bot could not read it "
         "(row {row} of the Noti Inbox tab). It was NOT recorded: check the bank app or "
@@ -325,6 +337,16 @@ STRINGS: dict[str, str] = {
         "⚠️ {count} notification(s) could not be recorded after several automatic retries (Google Sheets may be "
         "over its quota or unavailable). They are kept in the Noti Inbox tab with status `error`: once Sheets works "
         "again, run `scripts/noti_reprocess.py` (or wait for the next failure to trigger another round)."
+    ),
+    "noti.alert.push_deferred": (
+        "⏳ Bank notifications went over the bot's `{budget}` limit: they are kept in the Noti Inbox tab "
+        "(note `deferred`) and recorded automatically, starting about 11 minutes later. A burst of your own "
+        "transactions can do this. If these transactions are not yours, someone may be sending you many small "
+        "transfers, or `NOTI_SECRET` may have leaked: then rotate it."
+    ),
+    "noti.alert.push_refused": (
+        "⚠️ Some bank notifications were refused (429, not stored) and the iPhone Shortcut will not resend them. "
+        "Check the bank app; if this is not you, `NOTI_SECRET` may have leaked."
     ),
 
     # ── Own-account transfers, account line, /accounts rename ──

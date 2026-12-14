@@ -34,4 +34,9 @@ EXTRA: dict[str, str] = {
         "E.g. `5262 Ecommerce` (rate inherited, no limit)\n\n"
         "Type `done` when finished."
     ),
+    'main.tg_cmd_pending.dropped': '⚠️ Up to {n} older queued transactions no longer fit in /pending. They stay uncategorized (Confirmed = FALSE) in the Transactions tab: filter that column in the sheet, or use /recat <row>.\n\n',
+    # Overspend recap without the reply invitation: sent where a flow is open,
+    # so the reply would not reach the excuse handler (FT-017, MSG-8).
+    'reports.daily_recap.over': '🌙 *End of day — {v}*\n\nDaily spending: *{v2}* ({pct}% of limit)\nOver the daily cap by *{v3}*.',
+    'reports.daily_recap.over_zalo': 'End of day — {v}\n\nDaily spending: {v2} ({pct}% of limit)\nOver the daily cap by {v3}.',
 }

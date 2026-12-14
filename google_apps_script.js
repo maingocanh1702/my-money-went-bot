@@ -4,7 +4,8 @@
  * Setup:
  *   1. Vào script.google.com → New Project
  *   2. Paste toàn bộ file này vào
- *   3. Sửa WEBHOOK_URL và WEBHOOK_SECRET bên dưới
+ *   3. Sửa WEBHOOK_URL bên dưới. Secret KHÔNG nằm trong code: Project Settings →
+ *      Script properties → thêm WEBHOOK_SECRET = EMAIL_SECRET của bot của bạn
  *   4. Chạy thử hàm checkBankEmails() một lần để cấp quyền Gmail
  *   5. (Khuyến nghị) Chạy bootstrapProcessed() MỘT LẦN để đánh dấu toàn bộ
  *      email bank hiện có là "đã xử lý" → bot không re-process lịch sử.
@@ -29,25 +30,28 @@
  */
 
 // ─── Config — SỬA 2 DÒNG NÀY ────────────────────────────────────────────────
-// This placeholder is deliberately non-routable. Never send bank-email data
-// until it is replaced with the /webhook/email URL of YOUR Railway service.
+// Replace with the /webhook/email URL of YOUR bot before enabling.
 const WEBHOOK_URL = "SET_YOUR_RAILWAY_WEBHOOK_EMAIL_URL";
-// Set this manually in Apps Script and Railway; never commit a real secret.
-const WEBHOOK_SECRET = "SET_EMAIL_SECRET_IN_APPS_SCRIPT";
+// The secret is the script property WEBHOOK_SECRET (Project Settings → Script
+// properties), equal to the EMAIL_SECRET of your bot. It is never written in this
+// file, so the code can be pasted over, shared or committed as is (FT-001).
+const WEBHOOK_SECRET = PropertiesService.getScriptProperties().getProperty("WEBHOOK_SECRET") || "";
 // ─────────────────────────────────────────────────────────────────────────────
 
 // Danh sách sender email ngân hàng cần theo dõi.
-// Forwarders: nếu email được auto-forward từ Gmail khác,
+// Forwarders: nếu email được auto-forward (vd another-account → your-main-account),
 // header `From:` của email forward thường là forwarder, không phải sender gốc
 // → phải thêm địa chỉ forwarder vào đây.
-// Python parser sẽ scan body để detect bank gốc từ "Forwarded message" block.
+// Python parser sẽ scan body để detect bank gốc từ "Forwarded message" block —
+// only for a forwarder also listed in the bot's EMAIL_FORWARDERS (FT-006).
+// FT-006: a message is posted only when ITS OWN From address is in this list
+// (exact, case-insensitive). The Gmail query returns whole threads, and any
+// message in a bank's thread used to be posted, whoever wrote it.
 const BANK_SENDERS = [
   "no-reply@cake.vn",
   "notification@cake.vn",
   "noreply@cake.vn",
-  // Thêm sender của ngân hàng bạn dùng ở đây — phải có parser tương ứng
-  // trong handlers/email_parser.py thì bot mới đọc được.
-  // Forwarders — nếu bạn auto-forward bank email từ Gmail khác:
+  // Forwarders — Gmail accounts that auto-forward bank email into this account:
   // "your-forwarder@gmail.com",
 ];
 
@@ -57,6 +61,9 @@ const BANK_SENDERS = [
 const PROCESSED_PROP_KEY = "processed_msg_ids";
 const FAILED_PROP_KEY = "failed_msg_retries";
 const SCAN_OFFSET_PROP_KEY = "bank_email_scan_offset";
+// The bot refuses bodies over 256 KiB (413), and a refused mail would be re-sent
+// every run for the whole lookback. Bank notices are a few KiB: post the head.
+const MAX_BODY_CHARS = 60000;
 
 // Số ngày giữ lại message ID trong tập processed (đủ rộng để cover bot down).
 const LOOKBACK_DAYS = 7;
@@ -116,9 +123,8 @@ function checkBankEmails() {
           return;
         }
 
-        const fromHeader = msg.getFrom();
-        const subject = msg.getSubject();
-        console.log(`[msg] id=${msgId} from=${fromHeader} subject=${subject}`);
+        // FT-035: the id finds the mail in Gmail; From and Subject stay out of the logs.
+        console.log(`[msg] id=${msgId}`);
 
         try {
           processMessage(msg);
@@ -175,20 +181,13 @@ function checkBankEmails() {
  */
 function processMessage(msg) {
   _requireWebhookConfig();
-  const from = msg.getFrom();
-  const subject = msg.getSubject();
-  const body = msg.getPlainBody();
-  const date = msg.getDate().toISOString();
-
-  console.log(`[processMessage] from=${from} subject=${subject}`);
-
-  const payload = {
-    secret: WEBHOOK_SECRET,
-    from: from,
-    subject: subject,
-    body: body,
-    date: date,
-  };
+  if (!_isBankSender(msg.getFrom())) {
+    // Handled, never posted: a reply or an injected message in a bank's thread.
+    console.log(`[processMessage] id=${msg.getId()} skipped: sender not in BANK_SENDERS`);
+    return;
+  }
+  console.log(`[processMessage] id=${msg.getId()}`);
+  const payload = _payloadFor(msg);
 
   const options = {
     method: "post",
@@ -204,6 +203,12 @@ function processMessage(msg) {
 
   console.log(`[processMessage] bot response: ${code} ${respBody}`);
 
+  if (code === 413) {
+    // The bot refuses bodies over its ceiling; re-sending cannot change that, and
+    // a retry would repeat every run for the whole lookback. Count it as handled.
+    console.error(`[processMessage] bot refused an oversized mail (413), not retried`);
+    return;
+  }
   if (code !== 200) {
     // Throw để caller không đánh dấu processed → retry lần sau.
     throw new Error(`non-200 from bot: ${code} ${respBody}`);
@@ -221,11 +226,48 @@ function processMessage(msg) {
 
 function _requireWebhookConfig() {
   if (!WEBHOOK_URL.startsWith("https://") || WEBHOOK_URL.includes("SET_YOUR_")) {
-    throw new Error("Set WEBHOOK_URL to your own Railway /webhook/email URL before enabling this trigger.");
+    throw new Error("Set WEBHOOK_URL to your own bot's /webhook/email URL before enabling this trigger.");
   }
   if (!WEBHOOK_SECRET || WEBHOOK_SECRET.startsWith("SET_")) {
-    throw new Error("Set WEBHOOK_SECRET to the EMAIL_SECRET configured in your Railway service.");
+    throw new Error("Add the script property WEBHOOK_SECRET (Project Settings → Script properties) = the EMAIL_SECRET of your bot.");
   }
+}
+
+/** What the bot receives for one message. */
+function _payloadFor(msg) {
+  return {
+    secret: WEBHOOK_SECRET,
+    from: msg.getFrom(),
+    subject: msg.getSubject(),
+    body: msg.getPlainBody().slice(0, MAX_BODY_CHARS),
+    date: msg.getDate().toISOString(),
+    // FT-016: keeps two identical bank mails apart; a retry of one mail keeps it.
+    message_id: msg.getId(),
+    // FT-006: Gmail's own SPF/DKIM/DMARC verdict, which the bot checks against the From domain.
+    auth_results: (msg.getHeader("Authentication-Results") || "").slice(0, 2000),
+  };
+}
+
+/** FT-006: whether a From header's own address is in BANK_SENDERS (exact, case-insensitive). */
+function _isBankSender(fromHeader) {
+  const address = _addressOf(fromHeader);
+  return BANK_SENDERS.some(sender => sender.toLowerCase() === address);
+}
+
+/**
+ * The address a From header names, read like the bot's email.utils.parseaddr: quoted display
+ * names and (comments) are dropped first, then the trailing <addr-spec> wins. So
+ * `"<no-reply@cake.vn>" <x@evil.example>` is x@evil.example, not the first <…> on the line.
+ * A header naming two addresses (`x@evil.example, Cake <no-reply@cake.vn>`) is posted when its last
+ * one is listed; the bot reads such a header as no sender, never parses it and parks it for the owner.
+ */
+function _addressOf(fromHeader) {
+  const bare = String(fromHeader || "")
+    .replace(/"(?:[^"\\]|\\.)*"/g, " ")
+    .replace(/\([^()]*\)/g, " ")
+    .trim();
+  const angle = bare.match(/<([^<>]*)>$/);
+  return (angle ? angle[1] : bare).trim().toLowerCase();
 }
 
 /**
@@ -329,30 +371,20 @@ function testWithRecentEmails() {
 
   threads.forEach(thread => {
     thread.getMessages().slice(0, 1).forEach(msg => {
-      console.log(`\n--- EMAIL ---`);
-      console.log(`Id: ${msg.getId()}`);
-      console.log(`From: ${msg.getFrom()}`);
-      console.log(`Subject: ${msg.getSubject()}`);
-      console.log(`Body preview:\n${msg.getPlainBody().substring(0, 300)}`);
-      console.log(`---`);
-
-      const payload = {
-        secret: WEBHOOK_SECRET,
-        from: msg.getFrom(),
-        subject: msg.getSubject(),
-        body: msg.getPlainBody(),
-        date: msg.getDate().toISOString(),
-      };
-
+      // FT-035: the id only — no From, Subject or body preview (balances, accounts) in the logs.
+      if (!_isBankSender(msg.getFrom())) {
+        console.log(`[test] id=${msg.getId()} skipped: sender not in BANK_SENDERS`);
+        return;
+      }
       const options = {
         method: "post",
         contentType: "application/json",
-        payload: JSON.stringify(payload),
+        payload: JSON.stringify(_payloadFor(msg)),
         muteHttpExceptions: true,
       };
 
       const response = UrlFetchApp.fetch(WEBHOOK_URL, options);
-      console.log(`Bot response: ${response.getResponseCode()} ${response.getContentText()}`);
+      console.log(`[test] id=${msg.getId()} bot response: ${response.getResponseCode()} ${response.getContentText()}`);
     });
   });
 }

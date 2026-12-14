@@ -19,8 +19,8 @@ Usage:
     await send_text("Hello!", channel="zalo", recipient_id="1000000000000000001")
 """
 
-import html
 import re
+import unicodedata
 
 import httpx
 
@@ -151,23 +151,65 @@ def _is_new_category_button(btn: dict) -> bool:
 # Only a matched pair whose ends touch no word character is markdown.
 _ITALIC_PAIR = re.compile(r"(?<!\w)_([^_\n]+)_(?!\w)")
 
+# Bold is a single "*". Two or more touching a letter or digit are a card or
+# account mask (****1111, noti_tcb:****1111, 1234****) and stay; any other "*"
+# goes.
+_ASTERISKS = re.compile(r"(?P<mask>(?<=[^\W_])\*{2,}|\*{2,}(?=[^\W_]))|\*+")
+
+# A host-like token: dotted labels of letters, digits and "-", ending in a
+# letter-led label of two or more. "_" never occurs in a host name, so ids
+# (bank_main, noti_reprocess.py) are not hosts; a digit after the dot keeps
+# amounts (1.000đ) and numbered lines ("1. …") out; an "@" on either side
+# keeps e-mail addresses out.
+_HOST_LIKE = re.compile(
+    # A single "-", "." or "@" in front of the host, or "@host." after it, must not
+    # hide it (link detectors treat them as boundaries). A label never has two
+    # hyphens in a row here: with "--" allowed, every start after a "--" rescanned
+    # the rest of the run (quadratic on "a--a--a…"); "xn--x.com" still loses its dot
+    # through the match that starts after the "--". IPv4: after "://", or bare
+    # when a path or port follows (Android links "1.2.3.4/x"; "1.000.000đ" is left).
+    r"(?<!\w)(?<!\w[.@-])(?:[^\W_](?:-?[^\W_])*\.)+[^\W\d_](?:[^\W_]|-)+(?![^\W_]|-|@[\w-]+\.)"
+    r"|(?<=://)\d{1,3}(?:\.\d{1,3}){3}"
+    r"|(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?=[/:])"
+)
+# Invisible controls (bidi overrides, zero-width characters, CR, line and
+# paragraph separators) and lone surrogates, which httpx cannot even encode.
+_DROPPED_CATEGORIES = ("Cc", "Cf", "Cs", "Zl", "Zp")
+
 
 def _strip_markdown(text: str) -> str:
-    """Strip Markdown formatting tokens for plain-text channels.
+    """Render a message as the plain text every Zalo send goes out as.
 
-    Handles the common tokens used by telegram_api.py:
-    bold (*text* or **text**), italic (_text_), monospace (`text`).
+    Strips the Markdown tokens used by telegram_api.py: bold (*text*),
+    italic (_text_), monospace (`text`).
 
     Stripping every "_" used to mangle the identifiers the message was about:
     "Account bank_main không tồn tại" reached Zalo as "Account bankmain",
     naming an account the user never typed, and /transfer's own usage example
-    printed a command that would not work if copied.
+    printed a command that would not work if copied. Every "*" did the same to
+    masks: "Cake Visa ****8421" reached Zalo as "Cake Visa 8421".
+
+    FT-010: on Zalo a stranger's bank memo reads exactly like the bot's own
+    text, and html.unescape used to turn "&#10;" / "&#8238;" in a memo into a
+    real line break / right-to-left override. Nothing is unescaped now;
+    invisible controls are dropped (\\n and \\t stay: the layout is made of
+    them), and host-like tokens are defanged ("vcb-xacminh.com/login" →
+    "vcb-xacminh[.]com/login") so Zalo never offers one as a tappable link.
+    The bot's own templates contain neither.
     """
-    plain = html.unescape(text)
-    # Order matters: strip ** before * to avoid partial matches
-    for token in ("**", "__", "`", "*"):
+    plain = "".join(
+        ch for ch in text
+        if ch in "\n\t" or unicodedata.category(ch) not in _DROPPED_CATEGORIES
+    )
+    for token in ("__", "`"):
         plain = plain.replace(token, "")
-    return _ITALIC_PAIR.sub(r"\1", plain)
+    plain = _ASTERISKS.sub(lambda m: m.group("mask") or "", plain)
+    plain = _ITALIC_PAIR.sub(r"\1", plain)
+    # Last, so markup or a zero-width character cannot split a host past it.
+    plain = _HOST_LIKE.sub(lambda m: m.group(0).replace(".", "[.]"), plain)
+    # Any scheme makes a link whatever follows it ("http://user@evil.com/" reads as
+    # an e-mail above, "http://1730609921/" has no dot): break the scheme itself.
+    return plain.replace("://", "[:]//")
 
 
 # ─── Zalo inline keyboard (experimental) ─────────────────────
@@ -254,7 +296,10 @@ async def _zalo_send_text(recipient_id: str, text: str) -> None:
             f"{_ZALO_API_BASE}/bot{ZALO_BOT_TOKEN}/sendMessage",
             json={"chat_id": recipient_id, "text": chunk},
         )
-        resp.raise_for_status()
+        if resp.status_code >= 400:
+            # Not raise_for_status(): its message carries the request URL, the URL
+            # carries ZALO_BOT_TOKEN, and callers print the error (FT-009).
+            raise RuntimeError(f"Zalo Bot API send failed: HTTP {resp.status_code}")
         body = resp.json()
         if not (isinstance(body, dict) and body.get("ok")):
             print(f"[zalo] send error: {body}")
