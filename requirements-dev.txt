@@ -4,7 +4,7 @@
 -r requirements.txt
 
 pytest==9.1.1
-pytest-asyncio==1.4.0
+pytest-asyncio==1.5.0
 freezegun==1.5.5
 
 # storage/ (the PostgreSQL source-of-truth work) is not imported by the running
