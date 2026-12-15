@@ -6,7 +6,7 @@ google-auth==2.63.5
 cryptography==50.0.1
 pyasn1==0.6.5
 httpx==0.28.1
-python-dotenv==1.2.3
+python-dotenv==1.2.4
 pytz==2026.6
 
 # ── Transitive dependencies (FT-020) ─────────────────────────────────
