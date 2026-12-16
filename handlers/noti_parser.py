@@ -198,11 +198,17 @@ _NOTICE_TITLE = re.compile(
 )
 
 
+# A title that opens with a sign, then an optional currency, then a digit: "+ VND 10,000", "-50.000d". Any bank's
+# movement can be titled so (_SIGNED above only covers a sign right before the digits), and it is never an
+# announcement, whatever words follow, and whether or not a bank fingerprint recognises the rest of the push.
+_OPENS_SIGNED = re.compile(r"^\s{0,3}[+\-\u2212\u2013]\s{0,3}(?:" + _CURRENCY + _GAP + r")?[0-9]")
+
+
 def is_non_transaction_notice(payload: dict) -> bool:
     """True for a bank announcement or promo that is not about money moving; see the block above. Never raises."""
     try:
         title = fold_text(_text(payload.get("title")))
-        if not _NOTICE_TITLE.search(title) or _SIGNED.search(title):
+        if not _NOTICE_TITLE.search(title) or _SIGNED.search(title) or _OPENS_SIGNED.search(title):
             return False
         return detect_bank(payload) == ""
     except Exception as exc:

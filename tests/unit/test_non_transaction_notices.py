@@ -77,3 +77,16 @@ def test_email_notices_are_acknowledged_and_transactions_stay_retryable(sender, 
 def test_a_memo_in_the_body_cannot_turn_a_transaction_mail_into_a_notice():
     body = "Giao dịch: Thanh toán thẻ\nNội dung: ưu đãi khuyến mãi điều chỉnh phí"
     assert is_transaction_shaped_bank_email("no-reply@cake.vn", "[CAKE] Thông báo giao dịch qua thẻ", body)
+
+@pytest.mark.parametrize("hint", ["tcb", "ocb", "tpb", "auto", "", "some_future_bank"])
+@pytest.mark.asyncio
+async def test_a_notice_is_skipped_whatever_the_bank_hint(hint):
+    payload = {**FEE_NOTICE, "bank_hint": hint}
+    result = await noti_process.process_notification(payload, "2026-12-15T17:23:05+07:00")
+    assert (result.status, result.http_status) == ("skipped_non_tx", 200)
+
+
+@pytest.mark.parametrize("hint", ["tcb", "ocb", "tpb", "auto", "some_future_bank"])
+@pytest.mark.parametrize("title", ["+ VND 10,000 khuyến mãi", "- 50.000đ ưu đãi", "+10.000 VND bảo trì"])
+def test_a_signed_title_is_never_a_notice_for_any_bank(hint, title):
+    assert not is_non_transaction_notice({"bank_hint": hint, "title": title, "body": "Giảm 50.000đ"})
