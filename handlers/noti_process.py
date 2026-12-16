@@ -17,7 +17,7 @@ import sheets as sh
 from config import TIMEZONE
 from handlers import sepay
 from handlers.account_resolver import resolve_account
-from handlers.noti_parser import is_transaction_shaped_notification, parse_notification
+from handlers.noti_parser import is_non_transaction_notice, is_transaction_shaped_notification, parse_notification
 
 # What a TxOutcome status becomes in the inbox when the pipeline returned normally. "skipped" is mapped on its own.
 _PASSED_THROUGH = ("recorded", "cancellation", "duplicate", "excluded")
@@ -102,8 +102,10 @@ async def process_notification(fields: dict, received_at: str) -> NotiResult:
     try:
         parsed = parse_notification(payload)
         if parsed is None:
-            if is_transaction_shaped_notification(payload):
+            if is_transaction_shaped_notification(payload) and not is_non_transaction_notice(payload):
                 return NotiResult("parse_failed", "", 200)
+            # Not money moving: no alert. A bank announcement that merely quotes an amount (a fee change, a promo)
+            # lands here too, recognised by its title only (handlers/noti_parser.py).
             return NotiResult("skipped_non_tx", "", 200)
         if parsed.get("transferType") == "out" and _books_on_a_credit_card(parsed) and _credit_ceiling_reached():
             print("[noti-process] credit card expense ceiling reached for today: not recorded")

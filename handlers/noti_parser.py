@@ -175,3 +175,42 @@ def is_transaction_shaped_notification(payload: dict) -> bool:
     title = _shape_text(payload.get("title"))
     texts = "\n".join((title, _shape_text(payload.get("subtitle")), _shape_text(payload.get("body"))))
     return bool(_MONEY.search(texts) or _SIGNED.search(title))
+
+
+# ─── Is it a bank notice that is not about money moving? ─────────
+#
+# The check above is sensitive on purpose, so a fee-change notice ("Cập nhật mức phí SMS: 15.000 đồng/tháng") or a
+# promo ("Giảm 50.000đ") is "shaped" and costs the owner an alert. This tells such a notice apart, and only on the
+# strength of what the BANK writes at a fixed place: the title. The body and the memo are never read, since whoever
+# sends money writes the memo, and a memo must not be able to hide a transfer. Three things must all hold:
+#   - the title names an announcement (a fee change, an offer, a campaign, terms, maintenance), never a movement;
+#   - the title does not open with a signed amount ("+ VND 10,000"), which is how a movement is titled;
+#   - no bank fingerprint recognises the push (detect_bank), so a push shaped like a transaction of a known bank is
+#     still read by that bank's parser and alerted when it cannot be.
+# A false negative here only costs the old behaviour (one rate-limited alert). A false positive hides a transaction,
+# so the list is short and every entry is a phrase that does not occur in a movement's title.
+
+_NOTICE_TITLE = re.compile(
+    r"dieu chinh (?:muc )?phi|thay doi (?:muc )?phi|bieu phi|phi dich vu .{0,20}(?:dieu chinh|thay doi|ap dung tu)"
+    r"|khuyen mai|uu dai|dieu khoan|dieu kien (?:chung|su dung)|chinh sach"
+    r"|bao tri|nang cap|cap nhat (?:ung dung|phien ban|dieu khoan|chinh sach)|huong dan|khao sat|chuc mung"
+    r"|gioi thieu ban|moi ban|tich diem|diem thuong"
+)
+
+
+# A title that opens with a sign, then an optional currency, then a digit: "+ VND 10,000", "-50.000d". Any bank's
+# movement can be titled so (_SIGNED above only covers a sign right before the digits), and it is never an
+# announcement, whatever words follow, and whether or not a bank fingerprint recognises the rest of the push.
+_OPENS_SIGNED = re.compile(r"^\s{0,3}[+\-\u2212\u2013]\s{0,3}(?:" + _CURRENCY + _GAP + r")?[0-9]")
+
+
+def is_non_transaction_notice(payload: dict) -> bool:
+    """True for a bank announcement or promo that is not about money moving; see the block above. Never raises."""
+    try:
+        title = fold_text(_text(payload.get("title")))
+        if not _NOTICE_TITLE.search(title) or _SIGNED.search(title) or _OPENS_SIGNED.search(title):
+            return False
+        return detect_bank(payload) == ""
+    except Exception as exc:
+        print(f"[noti_parser] notice: {type(exc).__name__}")
+        return False
