@@ -116,6 +116,16 @@ def _claimed_bank(from_addr: str, body: str) -> str | None:
     return None
 
 
+# Subjects of bank mail that is not about money moving (a fee change, an offer, terms, maintenance, a statement). A
+# phrase here must not occur in the subject of a transaction mail; the list is short for that reason.
+_NOTICE_SUBJECT = re.compile(
+    r"điều chỉnh (?:mức )?phí|dieu chinh (?:muc )?phi|thay đổi (?:mức )?phí|thay doi (?:muc )?phi|biểu phí|bieu phi"
+    r"|khuyến mãi|khuyen mai|ưu đãi|uu dai|điều khoản|dieu khoan"
+    r"|chính sách|chinh sach|bảo trì|bao tri|nâng cấp|nang cap|sao kê|sao ke|khảo sát|khao sat|chúc mừng"
+    r"|chuc mung|newsletter|promotion|statement|terms and conditions|maintenance"
+)
+
+
 def is_transaction_shaped_bank_email(from_addr: str, subject: str, body: str) -> bool:
     """Whether a supported email claims to be a transaction notification.
 
@@ -130,6 +140,10 @@ def is_transaction_shaped_bank_email(from_addr: str, subject: str, body: str) ->
     bank = _claimed_bank(from_addr, body)
     clean_subject = re.sub(r'^\s*(?:Fwd?:?\s*)+', '', subject, flags=re.IGNORECASE).lower()
     if bank == "cake":
+        # An announcement is acknowledged even when its subject also says "thông báo" or "biến động" ("Thông báo
+        # điều chỉnh phí SMS biến động số dư"). Only the subject is read: the bank writes it, a payer's memo cannot.
+        if _NOTICE_SUBJECT.search(clean_subject):
+            return False
         if any(marker in clean_subject for marker in (
             "biến động", "bien dong", "giao dịch", "giao dich", "thông báo", "thong bao",
         )):
@@ -243,7 +257,8 @@ def _parse_cake(subject: str, body: str, date: str, message_id: str = "") -> dic
     desc_patterns = [
         _LABEL_LINE.format("Tại") + r'([^\n]+?)(?:Tình trạng|$)',      # format 2: merchant name
         r'Nội dung[:\s]+(.+?)(?:\n|Lúc|Số dư|$)',
-        r'Từ[:\s]+(.+?)(?:\n|$)',
+        # Anchored like the others: unanchored, "từ hệ thống của Cake" in the footer was "Từ: hệ".
+        _LABEL_LINE.format("Từ") + r'([^\n]+)',
         _LABEL_LINE.format("Giao dịch") + r'([^\n]+)',                # format 2 fallback
         r'Description[:\s]+(.+?)(?:\n|$)',
     ]
@@ -394,7 +409,13 @@ def _identity(bank_ref: str | None, content: str, message_id: str) -> dict:
 # [^\S\n] is any whitespace but the line break, so a line led by a no-break
 # space, or a CRLF break before the value, still counts; a memo still cannot
 # start a line. Possessive runs keep it linear on hostile input (FT-019).
-_LABEL_LINE = r'^[^\S\n]*+{}[^\S\n]*+:[^\S\n]*+(?:\n[^\S\n]*+)?'
+# The colon is optional: Cake's plain text has none ("Tại Grab* A-… 00 VN"), and a reader that demanded one read
+# the footer's "từ hệ thống của Cake" as the merchant. The value may follow on the same line, or on the next line
+# (a blank line or two may sit between). (Used with str.format, so the one repeat count is written {{1,3}}.)
+_LABEL_LINE = (r'^[^\S\n]*+{}(?:'
+               r'[^\S\n]*+:[^\S\n]*+(?:\n[^\S\n]*+)?'    # "Label: value" / "Label:\nvalue"
+               r'|[^\S\n]*+(?:\n[^\S\n]*+){{1,3}}'        # "Label\nvalue"
+               r'|[^\S\n]++)')                              # "Label value"
 
 def _label_value(body: str, label: str) -> str:
     """The value on the bank's own "<label>:" line, or "" (FT-033).

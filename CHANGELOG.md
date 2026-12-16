@@ -2,6 +2,17 @@
 
 All notable changes to MyMoneyWent will be documented in this file.
 
+## Cake card mails without colons are read again; bank announcements are skipped without an alert
+
+- **Cake:** the plain text of a Cake card mail has no colons after its labels ("Tại Grab* A-… 00 VN"), but the label
+  reader demanded one, so the merchant fell through to the footer ("từ hệ thống của Cake" became the description
+  "hệ"), nothing auto-categorized and the payment was booked to the bank account instead of the card. The colon is now
+  optional (the label must still start its line, which keeps a payer's memo out) and the "Từ" field is anchored the
+  same way. Rows booked while this was broken need a one-time correction.
+- **Announcements:** a push whose title names a fee change, offer, terms or maintenance, and a Cake mail whose
+  subject does, no longer raise the "could not read this transaction" alert. Only the bank-written title or subject is
+  read, never the body or memo, and a push that a bank fingerprint recognises is still read as a transaction.
+
 ## Security round 1: e-mail ingest, state and operations hardening
 
 Brought over from the production bot after an internal audit. **Action needed for the Apps Script:** the webhook
